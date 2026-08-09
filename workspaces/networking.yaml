@@ -1,0 +1,24 @@
+name: Networking
+description: Simulation and packet analysis environment.
+version: "1.0"
+actions:
+  - id: network_chk
+    name: Run network interface check
+    type: run_command
+    required: true
+    parameters:
+      command: "ipconfig"
+
+  - id: open_sim_terminal
+    name: Open Router Config Terminal
+    type: terminal
+    required: true
+    parameters:
+      path: "E:/wrkspc/Aegis"
+
+  - id: open_networking_doc
+    name: Open Cisco documentation
+    type: open_url
+    required: false
+    parameters:
+      url: "https://www.cisco.com"

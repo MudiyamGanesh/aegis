@@ -1,0 +1,18 @@
+name: DSA
+description: Study environment for Data Structures and Algorithms practice.
+version: "1.0"
+actions:
+  - id: open_dsa_project
+    name: Open Algorithm Project in VS Code
+    type: open_project
+    required: true
+    parameters:
+      application: vscode
+      path: "E:/wrkspc/Aegis"
+
+  - id: open_leetcode
+    name: Open LeetCode problems page
+    type: open_url
+    required: false
+    parameters:
+      url: "https://leetcode.com/problemset/all/"

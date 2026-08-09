@@ -1,0 +1,65 @@
+name: DevOps
+description: Daily DevOps development environment with VM orchestration.
+version: "1.0"
+actions:
+  - id: launch_vscode
+    name: Launch Visual Studio Code
+    type: launch_app
+    required: true
+    parameters:
+      path: "C:/Users/home/AppData/Local/Programs/Microsoft VS Code/Code.exe"
+
+  - id: open_project
+    name: Open Aegis Project Folder
+    type: open_project
+    required: true
+    parameters:
+      application: vscode
+      path: "E:/wrkspc/Aegis"
+
+  - id: terminal_aegis
+    name: Launch Project Terminal
+    type: terminal
+    required: true
+    parameters:
+      path: "E:/wrkspc/Aegis"
+
+  - id: run_venv_check
+    name: Verify virtualenv contents
+    type: run_command
+    required: true
+    parameters:
+      command: "dir .\\venv"
+
+  - id: start_ubuntu_vm
+    name: Start Ubuntu 26.0.4 VM
+    type: virtualbox
+    required: true
+    parameters:
+      machine: "Ubuntu 26.0.4"
+
+  - id: wait_boot
+    name: Wait for VM Boot Sequence
+    type: wait
+    required: true
+    parameters:
+      seconds: 180
+
+  - id: verify_vm_ssh
+    name: Verify SSH Connectivity
+    type: ssh
+    required: true
+    parameters:
+      host: "10.25.96.234"
+      username: "ram"
+      password: "5010"
+      port: 22
+      timeout: 240
+      delay: 5
+
+  - id: open_github
+    name: Open GitHub Dashboard
+    type: open_url
+    required: false
+    parameters:
+      url: "https://github.com"
