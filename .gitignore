@@ -5,6 +5,10 @@ __pycache__/
 # Virtual environment
 venv/
 
+# ENV
+
+.env
+
 # Runtime logs
 logs/*.log
 
