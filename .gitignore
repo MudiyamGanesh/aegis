@@ -21,3 +21,8 @@ Thumbs.db
 
 # Test artifacts
 vm_screenshot.png
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
