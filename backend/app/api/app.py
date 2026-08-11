@@ -1,15 +1,19 @@
 from fastapi import FastAPI
+from app.api.routes import health
+from app.core.config import get_settings
 
 def create_app() -> FastAPI:
     """
     Creates and configures the FastAPI application instance.
     """
+    settings = get_settings()
     app = FastAPI(
-        title="Aegis",
+        title=settings.app_name,
         description="Aegis 2.0 Local Orchestration Backend",
-        version="2.0.0-dev",
+        version=settings.app_version,
     )
     
-    # Placeholder for future routers and middleware
+    # Register routers
+    app.include_router(health.router)
     
     return app
