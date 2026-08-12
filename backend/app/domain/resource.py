@@ -1,5 +1,6 @@
 from pydantic import BaseModel, Field, UUID4
 from typing import Dict, Any, Optional
+from app.domain.state import DesiredState
 
 class Resource(BaseModel):
     """
@@ -10,3 +11,4 @@ class Resource(BaseModel):
     resource_type: str = Field(..., min_length=1, description="The type of the resource (e.g., 'vm', 'command', 'editor')")
     provider_type: str = Field(..., min_length=1, description="The provider responsible for executing or managing this resource (e.g., 'virtualbox', 'subprocess')")
     config: Dict[str, Any] = Field(default_factory=dict, description="Provider-specific configuration data for the resource")
+    desired_state: DesiredState = Field(..., description="The intended state this resource should reach")
