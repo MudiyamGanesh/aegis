@@ -9,3 +9,13 @@ class ExecutionState(str, Enum):
     READY = "ready"
     EXECUTING = "executing"
     FAILED = "failed"
+
+class DesiredState(str, Enum):
+    """
+    Represents the intended condition of a resource.
+    """
+    PRESENT = "present"
+    ABSENT = "absent"
+    READY = "ready"
+    RUNNING = "running"
+    STOPPED = "stopped"
