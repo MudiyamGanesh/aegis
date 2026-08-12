@@ -1,6 +1,7 @@
 from pydantic import BaseModel, Field, UUID4
 from typing import List, Optional
 from app.domain.action import Action
+from app.domain.resource import Resource
 
 class Workspace(BaseModel):
     """
@@ -10,3 +11,4 @@ class Workspace(BaseModel):
     name: str = Field(..., min_length=1, description="Name of the workspace")
     description: Optional[str] = Field(None, description="Optional description of the workspace")
     actions: List[Action] = Field(default_factory=list, description="List of actions required by the workspace")
+    resources: List[Resource] = Field(default_factory=list, description="List of resources contained in the workspace")
