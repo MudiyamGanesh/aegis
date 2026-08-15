@@ -14,6 +14,7 @@ class ExecutionPlanningError(Exception):
 class ExecutionStep:
     """Represents a single deterministic step in an execution plan."""
     resource: Resource
+    required: bool
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,7 @@ class ExecutionPlanner:
                 raise ExecutionPlanningError(
                     f"Planning error: Resolved dependency ID not found in workspace: {res_id}"
                 )
-            steps.append(ExecutionStep(resource=resource_map[res_id]))
+            res = resource_map[res_id]
+            steps.append(ExecutionStep(resource=res, required=res.required))
             
         return ExecutionPlan(steps=steps)

@@ -8,14 +8,15 @@ from app.domain.state import DesiredState
 from app.execution.planner import ExecutionPlanner, ExecutionPlanningError, ExecutionPlan, ExecutionStep
 
 
-def make_resource(name: str) -> Resource:
+def make_resource(name: str, required: bool = True) -> Resource:
     return Resource(
         id=uuid.uuid4(),
         name=name,
         resource_type="dummy",
         provider_type="dummy",
         config={},
-        desired_state=DesiredState.READY
+        desired_state=DesiredState.READY,
+        required=required
     )
 
 
@@ -32,12 +33,58 @@ def test_empty_workspace_produces_empty_plan():
 
 
 def test_single_resource_produces_plan_with_that_resource():
-    res_a = make_resource("A")
+    res_a = make_resource("A", required=True)
     workspace = Workspace(id=uuid.uuid4(), name="test", resources=[res_a])
     
     plan = ExecutionPlanner.plan(workspace)
     assert len(plan.steps) == 1
     assert plan.steps[0].resource == res_a
+    assert plan.steps[0].required is True
+
+
+def test_optional_resource_is_represented_as_optional():
+    res_a = make_resource("A", required=False)
+    workspace = Workspace(id=uuid.uuid4(), name="test", resources=[res_a])
+    
+    plan = ExecutionPlanner.plan(workspace)
+    assert len(plan.steps) == 1
+    assert plan.steps[0].required is False
+
+
+def test_mixed_workspace_preserves_required_status():
+    res_a = make_resource("A", required=True)
+    res_b = make_resource("B", required=False)
+    
+    workspace = Workspace(id=uuid.uuid4(), name="test", resources=[res_a, res_b])
+    plan = ExecutionPlanner.plan(workspace)
+    
+    assert len(plan.steps) == 2
+    assert plan.steps[0].required is True
+    assert plan.steps[1].required is False
+
+
+def test_required_status_does_not_alter_dependency_ordering():
+    res_a = make_resource("A", required=True)
+    res_b = make_resource("B", required=False)
+    
+    # A depends on B. B must come first regardless of its optional status.
+    dep = Dependency(dependent_id=res_a.id, prerequisite_id=res_b.id)
+    workspace = Workspace(
+        id=uuid.uuid4(), 
+        name="test", 
+        resources=[res_a, res_b], 
+        dependencies=[dep]
+    )
+    
+    plan = ExecutionPlanner.plan(workspace)
+    expected_order = [res_b.id, res_a.id]
+    assert extract_resource_ids(plan) == expected_order
+    
+    assert plan.steps[0].resource.id == res_b.id
+    assert plan.steps[0].required is False
+    
+    assert plan.steps[1].resource.id == res_a.id
+    assert plan.steps[1].required is True
 
 
 def test_multiple_independent_resources_preserve_dependency_resolver_ordering():

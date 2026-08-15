@@ -12,3 +12,4 @@ class Resource(BaseModel):
     provider_type: str = Field(..., min_length=1, description="The provider responsible for executing or managing this resource (e.g., 'virtualbox', 'subprocess')")
     config: Dict[str, Any] = Field(default_factory=dict, description="Provider-specific configuration data for the resource")
     desired_state: DesiredState = Field(..., description="The intended state this resource should reach")
+    required: bool = Field(default=True, description="Whether the failure of this resource should potentially fail the entire workspace execution")

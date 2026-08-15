@@ -66,3 +66,29 @@ def test_resource_invalid_desired_state():
             provider_type="virtualbox",
             desired_state="magic_state"
         )
+
+
+def test_resource_required_default_and_override():
+    """Verify that a Resource is required by default, and can be overridden."""
+    resource_id = uuid4()
+    
+    # Default behavior
+    resource_default = Resource(
+        id=resource_id,
+        name="Backend Service",
+        resource_type="subprocess",
+        provider_type="local_process",
+        desired_state="ready"
+    )
+    assert resource_default.required is True
+    
+    # Override behavior
+    resource_optional = Resource(
+        id=resource_id,
+        name="Backend Service Optional",
+        resource_type="subprocess",
+        provider_type="local_process",
+        desired_state="ready",
+        required=False
+    )
+    assert resource_optional.required is False
