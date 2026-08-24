@@ -19,3 +19,17 @@ class DesiredState(str, Enum):
     READY = "ready"
     RUNNING = "running"
     STOPPED = "stopped"
+
+class CurrentState(str, Enum):
+    """
+    Represents the detected runtime condition of a resource.
+    Must remain conceptually distinct from DesiredState.
+    """
+    ABSENT = "absent"
+    PRESENT = "present"
+    READY = "ready"
+    RUNNING = "running"
+    STOPPED = "stopped"
+    STARTING = "starting"
+    STOPPING = "stopping"
+    UNAVAILABLE = "unavailable"

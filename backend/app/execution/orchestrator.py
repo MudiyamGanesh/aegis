@@ -1,0 +1,183 @@
+import asyncio
+from enum import Enum
+from dataclasses import dataclass
+from typing import Dict, Callable, Awaitable
+from uuid import UUID
+import time
+
+from app.domain.workspace import Workspace
+from app.domain.resource import Resource
+from app.execution.planner import ExecutionPlanner
+from app.providers.resolver import ProviderResolver
+from app.state.detector import ResourceDetector
+from app.state.reconciler import StateReconciler
+from app.state.verifier import ResourceVerifier
+from app.execution.retry import RetryEvaluator
+
+
+class ResourceExecutionStatus(str, Enum):
+    SUCCESS = "success"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+
+
+@dataclass(frozen=True)
+class ResourceExecutionResult:
+    resource_id: UUID
+    resource_name: str
+    status: ResourceExecutionStatus
+    required: bool
+    message: str
+    elapsed_seconds: float
+
+
+class WorkspaceExecutionStatus(str, Enum):
+    SUCCESS = "success"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class WorkspaceExecutionResult:
+    workspace_name: str
+    status: WorkspaceExecutionStatus
+    resource_results: Dict[UUID, ResourceExecutionResult]
+
+
+class ExecutionOrchestrator:
+    """
+    Coordinates the end-to-end execution of a Workspace.
+    
+    Consumes the ExecutionPlanner to order resources, and orchestrates the
+    provider, detector, reconciler, and verifier for each resource.
+    """
+    
+    def __init__(
+        self,
+        planner: ExecutionPlanner,
+        resolver: ProviderResolver,
+        detector: ResourceDetector,
+        verifier: ResourceVerifier,
+        sleep_fn: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        time_fn: Callable[[], float] = time.monotonic
+    ):
+        self._planner = planner
+        self._resolver = resolver
+        self._detector = detector
+        self._verifier = verifier
+        self._sleep_fn = sleep_fn
+        self._time_fn = time_fn
+
+    async def orchestrate(self, workspace: Workspace) -> WorkspaceExecutionResult:
+        """
+        Executes a validated workspace.
+        
+        Args:
+            workspace: The Workspace to execute.
+            
+        Returns:
+            A WorkspaceExecutionResult summarizing the status of all resources.
+        """
+        plan = self._planner.plan(workspace)
+        results: Dict[UUID, ResourceExecutionResult] = {}
+        workspace_failed = False
+
+        for step in plan.steps:
+            resource = step.resource
+
+            if workspace_failed:
+                results[resource.id] = ResourceExecutionResult(
+                    resource_id=resource.id,
+                    resource_name=resource.name,
+                    status=ResourceExecutionStatus.SKIPPED,
+                    required=resource.required,
+                    message="Skipped due to prior required resource failure.",
+                    elapsed_seconds=0.0
+                )
+                continue
+
+            result = await self._orchestrate_resource(resource)
+            results[resource.id] = result
+
+            if result.status == ResourceExecutionStatus.FAILED and resource.required:
+                workspace_failed = True
+
+        final_status = WorkspaceExecutionStatus.FAILED if workspace_failed else WorkspaceExecutionStatus.SUCCESS
+        
+        return WorkspaceExecutionResult(
+            workspace_name=workspace.name,
+            status=final_status,
+            resource_results=results
+        )
+
+    async def _orchestrate_resource(self, resource: Resource) -> ResourceExecutionResult:
+        start_time = self._time_fn()
+        attempt_count = 0
+        
+        try:
+            # 1. Resolve provider
+            provider_class = self._resolver.resolve(resource)
+            provider = provider_class()
+            
+            # 2. Validate
+            await provider.validate(resource)
+            
+            while True:
+                # 3. Detect current state
+                current_state = await self._detector.detect_state(resource)
+                
+                # 4. Produce reconciliation decision
+                recon = StateReconciler.decide(current_state, resource.desired_state)
+                
+                # 5. If no action required, succeed
+                if not recon.needs_action:
+                    return ResourceExecutionResult(
+                        resource_id=resource.id,
+                        resource_name=resource.name,
+                        status=ResourceExecutionStatus.SUCCESS,
+                        required=resource.required,
+                        message="Desired state satisfied.",
+                        elapsed_seconds=self._time_fn() - start_time
+                    )
+                    
+                # 6. Execute provider action
+                await provider.execute(resource)
+                
+                # 7. Verify resulting state
+                ver_res = await self._verifier.verify(resource)
+                if ver_res.is_verified:
+                    return ResourceExecutionResult(
+                        resource_id=resource.id,
+                        resource_name=resource.name,
+                        status=ResourceExecutionStatus.SUCCESS,
+                        required=resource.required,
+                        message="Execution succeeded and verified.",
+                        elapsed_seconds=self._time_fn() - start_time
+                    )
+                    
+                # 8. Attempt retry logic if verification failed
+                attempt_count += 1
+                elapsed = self._time_fn() - start_time
+                decision = RetryEvaluator.evaluate(attempt_count, elapsed, resource.retry_policy)
+                
+                if not decision.can_retry:
+                    return ResourceExecutionResult(
+                        resource_id=resource.id,
+                        resource_name=resource.name,
+                        status=ResourceExecutionStatus.FAILED,
+                        required=resource.required,
+                        message=f"Verification failed. {decision.message}",
+                        elapsed_seconds=self._time_fn() - start_time
+                    )
+                    
+                # Small wait before retrying detection to avoid tight CPU loop
+                await self._sleep_fn(1.0)
+                
+        except Exception as e:
+            return ResourceExecutionResult(
+                resource_id=resource.id,
+                resource_name=resource.name,
+                status=ResourceExecutionStatus.FAILED,
+                required=resource.required,
+                message=f"Execution error: {str(e)}",
+                elapsed_seconds=self._time_fn() - start_time
+            )
