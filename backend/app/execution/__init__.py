@@ -1,5 +1,6 @@
 from .dependency_resolver import DependencyResolver, DependencyResolutionError
 from .planner import ExecutionPlanner, ExecutionPlan, ExecutionStep, ExecutionPlanningError
+from .retry import RetryEvaluator, RetryDecision, RetryOutcome
 
 __all__ = [
     "DependencyResolver",
@@ -7,5 +8,8 @@ __all__ = [
     "ExecutionPlanner",
     "ExecutionPlan",
     "ExecutionStep",
-    "ExecutionPlanningError"
+    "ExecutionPlanningError",
+    "RetryEvaluator",
+    "RetryDecision",
+    "RetryOutcome"
 ]
