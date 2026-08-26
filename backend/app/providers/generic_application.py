@@ -1,0 +1,163 @@
+import os
+import json
+import subprocess
+import psutil
+from pathlib import Path
+from app.domain.resource import Resource
+from app.domain.state import DesiredState, CurrentState
+from app.providers.base import BaseProvider
+
+
+class GenericApplicationProvider(BaseProvider):
+    """
+    Provider that launches and tracks a generic local application or process.
+    Tracks processes using a PID and creation time stored in .aegis/run/{resource_id}.json
+    """
+
+    def _get_tracking_file(self, resource_id: str) -> Path:
+        # We store the tracking files in the backend directory .aegis/run
+        base_dir = Path(__file__).parent.parent.parent.parent / ".aegis" / "run"
+        base_dir.mkdir(parents=True, exist_ok=True)
+        return base_dir / f"{resource_id}.json"
+
+    def _get_running_process(self, resource: Resource) -> psutil.Process | None:
+        """
+        Reads the tracking file and returns the psutil.Process if it is still running
+        and matches the creation time (preventing PID recycling issues).
+        """
+        tracking_file = self._get_tracking_file(str(resource.id))
+        if not tracking_file.exists():
+            return None
+
+        try:
+            with open(tracking_file, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            
+            pid = data.get("pid")
+            create_time = data.get("create_time")
+            
+            if not pid or not create_time:
+                return None
+
+            process = psutil.Process(pid)
+            
+            # Compare creation times to prevent matching a recycled PID
+            # We allow a small tolerance in float comparison if necessary, but psutil usually returns exact float
+            if abs(process.create_time() - create_time) < 0.1:
+                return process
+            
+        except (json.JSONDecodeError, psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+        except Exception:
+            pass
+
+        return None
+
+    async def validate(self, resource: Resource) -> None:
+        """Validates the configuration."""
+        if "executable" not in resource.config:
+            raise ValueError(f"GenericApplicationProvider requires 'executable' in config for resource {resource.id}")
+        
+        executable = resource.config["executable"]
+        if not isinstance(executable, str) or not executable.strip():
+            raise ValueError(f"'executable' must be a non-empty string for resource {resource.id}")
+
+        args = resource.config.get("args", [])
+        if not isinstance(args, list):
+            raise ValueError(f"'args' must be a list for resource {resource.id}")
+
+    async def detect(self, resource: Resource) -> str:
+        """Detects if the process is running."""
+        process = self._get_running_process(resource)
+        if process and process.is_running() and process.status() != psutil.STATUS_ZOMBIE:
+            return CurrentState.RUNNING.value
+        
+        # If tracking file exists but process is gone, clean it up
+        tracking_file = self._get_tracking_file(str(resource.id))
+        if tracking_file.exists():
+            try:
+                tracking_file.unlink()
+            except OSError:
+                pass
+                
+        return CurrentState.STOPPED.value
+
+    async def reconcile(self, resource: Resource, current_state: str) -> bool:
+        """
+        Reconciliation decision.
+        If desired is RUNNING, and current is not RUNNING, action required.
+        If desired is STOPPED/ABSENT, and current is RUNNING, action required.
+        """
+        if resource.desired_state == DesiredState.RUNNING:
+            return current_state != CurrentState.RUNNING.value
+        elif resource.desired_state in (DesiredState.STOPPED, DesiredState.ABSENT):
+            return current_state == CurrentState.RUNNING.value
+        
+        # Default behavior for other states
+        return current_state != resource.desired_state.value
+
+    async def execute(self, resource: Resource) -> None:
+        """Launches the application."""
+        executable = resource.config["executable"]
+        args = resource.config.get("args", [])
+        
+        command = [executable] + args
+
+        # Use CREATE_NEW_CONSOLE on Windows so the application is visible
+        creationflags = 0
+        if os.name == 'nt':
+            creationflags = subprocess.CREATE_NEW_CONSOLE
+
+        try:
+            # We don't want to wait for it, so we don't use check_call or await communicate
+            process = subprocess.Popen(
+                command,
+                creationflags=creationflags
+            )
+            
+            # Immediately get the creation time via psutil
+            ps_proc = psutil.Process(process.pid)
+            create_time = ps_proc.create_time()
+            
+            # Write tracking file
+            tracking_file = self._get_tracking_file(str(resource.id))
+            tracking_data = {
+                "pid": process.pid,
+                "create_time": create_time,
+                "executable": executable
+            }
+            with open(tracking_file, "w", encoding="utf-8") as f:
+                json.dump(tracking_data, f)
+                
+        except Exception as e:
+            raise RuntimeError(f"Failed to launch application {executable}: {e}")
+
+    async def verify(self, resource: Resource) -> bool:
+        """Verifies if the application successfully launched and is running."""
+        current_state = await self.detect(resource)
+        
+        if resource.desired_state == DesiredState.RUNNING:
+            return current_state == CurrentState.RUNNING.value
+        elif resource.desired_state in (DesiredState.STOPPED, DesiredState.ABSENT):
+            return current_state != CurrentState.RUNNING.value
+            
+        return current_state == resource.desired_state.value
+
+    async def stop(self, resource: Resource) -> None:
+        """Terminates the application."""
+        process = self._get_running_process(resource)
+        if process:
+            try:
+                process.terminate()
+                process.wait(timeout=3)
+            except psutil.TimeoutExpired:
+                process.kill()
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+                
+        tracking_file = self._get_tracking_file(str(resource.id))
+        if tracking_file.exists():
+            try:
+                tracking_file.unlink()
+            except OSError:
+                pass

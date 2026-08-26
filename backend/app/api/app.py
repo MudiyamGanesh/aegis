@@ -1,5 +1,5 @@
 from fastapi import FastAPI
-from app.api.routes import health
+from app.api.routes import health, workspaces
 from app.core.config import get_settings
 
 def create_app() -> FastAPI:
@@ -15,5 +15,6 @@ def create_app() -> FastAPI:
     
     # Register routers
     app.include_router(health.router)
+    app.include_router(workspaces.router)
     
     return app

@@ -12,6 +12,10 @@ venv/
 # Runtime logs
 logs/*.log
 
+# Aegis runtime state
+.aegis/
+backend/.aegis/
+
 # IDE
 .vscode/
 
@@ -25,4 +29,4 @@ vm_screenshot.png
 # Testing
 .pytest_cache/
 .coverage
-htmlcov/
+htmlcov/
