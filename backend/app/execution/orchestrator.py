@@ -1,9 +1,9 @@
 import asyncio
 from enum import Enum
 from dataclasses import dataclass
-from typing import Dict, Callable, Awaitable
-from uuid import UUID
 import time
+from typing import Dict, Callable, Awaitable, Optional
+from uuid import UUID
 
 from app.domain.workspace import Workspace
 from app.domain.resource import Resource
@@ -58,7 +58,8 @@ class ExecutionOrchestrator:
         detector: ResourceDetector,
         verifier: ResourceVerifier,
         sleep_fn: Callable[[float], Awaitable[None]] = asyncio.sleep,
-        time_fn: Callable[[], float] = time.monotonic
+        time_fn: Callable[[], float] = time.monotonic,
+        event_callback: Optional[Callable[[Dict], Awaitable[None]]] = None
     ):
         self._planner = planner
         self._resolver = resolver
@@ -66,6 +67,15 @@ class ExecutionOrchestrator:
         self._verifier = verifier
         self._sleep_fn = sleep_fn
         self._time_fn = time_fn
+        self._event_callback = event_callback
+
+    async def _emit_event(self, event_type: str, data: Dict):
+        if self._event_callback:
+            await self._event_callback({
+                "type": event_type,
+                "timestamp": self._time_fn(),
+                "data": data
+            })
 
     async def orchestrate(self, workspace: Workspace) -> WorkspaceExecutionResult:
         """
@@ -80,6 +90,8 @@ class ExecutionOrchestrator:
         plan = self._planner.plan(workspace)
         results: Dict[UUID, ResourceExecutionResult] = {}
         workspace_failed = False
+        
+        await self._emit_event("WORKSPACE_STARTING", {"workspace_name": workspace.name})
 
         for step in plan.steps:
             resource = step.resource
@@ -103,6 +115,11 @@ class ExecutionOrchestrator:
 
         final_status = WorkspaceExecutionStatus.FAILED if workspace_failed else WorkspaceExecutionStatus.SUCCESS
         
+        await self._emit_event(
+            "WORKSPACE_FAILED" if workspace_failed else "WORKSPACE_READY",
+            {"workspace_name": workspace.name, "status": final_status.value}
+        )
+        
         return WorkspaceExecutionResult(
             workspace_name=workspace.name,
             status=final_status,
@@ -120,9 +137,11 @@ class ExecutionOrchestrator:
             
             # 2. Validate
             await provider.validate(resource)
+            await self._emit_event("RESOURCE_STARTING", {"resource_id": str(resource.id), "resource_name": resource.name})
             
             while True:
                 # 3. Detect current state
+                await self._emit_event("RESOURCE_DETECTING", {"resource_id": str(resource.id), "resource_name": resource.name})
                 current_state = await self._detector.detect_state(resource)
                 
                 # 4. Produce reconciliation decision
@@ -130,6 +149,7 @@ class ExecutionOrchestrator:
                 
                 # 5. If no action required, succeed
                 if not recon.needs_action:
+                    await self._emit_event("RESOURCE_READY", {"resource_id": str(resource.id), "resource_name": resource.name})
                     return ResourceExecutionResult(
                         resource_id=resource.id,
                         resource_name=resource.name,
@@ -140,11 +160,14 @@ class ExecutionOrchestrator:
                     )
                     
                 # 6. Execute provider action
+                await self._emit_event("RESOURCE_EXECUTING", {"resource_id": str(resource.id), "resource_name": resource.name})
                 await provider.execute(resource)
                 
                 # 7. Verify resulting state
+                await self._emit_event("RESOURCE_VERIFYING", {"resource_id": str(resource.id), "resource_name": resource.name})
                 ver_res = await self._verifier.verify(resource)
                 if ver_res.is_verified:
+                    await self._emit_event("RESOURCE_READY", {"resource_id": str(resource.id), "resource_name": resource.name})
                     return ResourceExecutionResult(
                         resource_id=resource.id,
                         resource_name=resource.name,
@@ -160,6 +183,7 @@ class ExecutionOrchestrator:
                 decision = RetryEvaluator.evaluate(attempt_count, elapsed, resource.retry_policy)
                 
                 if not decision.can_retry:
+                    await self._emit_event("RESOURCE_FAILED", {"resource_id": str(resource.id), "resource_name": resource.name, "reason": decision.message})
                     return ResourceExecutionResult(
                         resource_id=resource.id,
                         resource_name=resource.name,
@@ -173,6 +197,7 @@ class ExecutionOrchestrator:
                 await self._sleep_fn(1.0)
                 
         except Exception as e:
+            await self._emit_event("RESOURCE_FAILED", {"resource_id": str(resource.id), "resource_name": resource.name, "reason": str(e)})
             return ResourceExecutionResult(
                 resource_id=resource.id,
                 resource_name=resource.name,

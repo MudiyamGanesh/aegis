@@ -4,6 +4,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'core/theme.dart';
 import 'ui/splash/splash_screen.dart';
+import 'ui/demo/demo_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -42,7 +43,7 @@ class AegisApp extends StatelessWidget {
       title: 'Aegis',
       debugShowCheckedModeBanner: false,
       theme: AegisTheme.darkTheme,
-      home: const SplashScreen(),
+      home: const DemoScreen(),
     );
   }
 }
