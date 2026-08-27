@@ -1,0 +1,276 @@
+import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+
+import '../../core/theme.dart';
+import 'models/workspace_models.dart';
+import 'repository/workspace_repository.dart';
+
+class WorkspaceHomeScreen extends StatefulWidget {
+  const WorkspaceHomeScreen({super.key});
+
+  @override
+  State<WorkspaceHomeScreen> createState() => _WorkspaceHomeScreenState();
+}
+
+class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
+  final WorkspaceRepository _repository = WorkspaceRepository();
+  List<Workspace> _workspaces = [];
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadWorkspaces();
+  }
+
+  Future<void> _loadWorkspaces() async {
+    setState(() {
+      _isLoading = true;
+    });
+    
+    try {
+      final workspaces = await _repository.getWorkspaces();
+      setState(() {
+        _workspaces = workspaces;
+        _isLoading = false;
+      });
+    } catch (e) {
+      setState(() {
+        _isLoading = false;
+      });
+      _showSnackbar('Failed to load workspaces');
+    }
+  }
+
+  void _showSnackbar(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  void _handleCreateWorkspace() {
+    _showSnackbar('Create Workspace action: Coming in Step 3');
+  }
+
+  void _handleLaunch(Workspace workspace) {
+    _showSnackbar('Launch action for ${workspace.name}: Coming in later steps');
+  }
+
+  void _handleEdit(Workspace workspace) {
+    _showSnackbar('Edit action for ${workspace.name}: Coming in later steps');
+  }
+
+  void _handleDelete(Workspace workspace) {
+    _showSnackbar('Delete action for ${workspace.name}: Coming in later steps');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildTopArea(),
+            const Divider(),
+            if (_isLoading)
+              const Expanded(child: Center(child: CircularProgressIndicator()))
+            else if (_workspaces.isEmpty)
+              Expanded(child: _buildEmptyState())
+            else
+              Expanded(child: _buildWorkspaceList()),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopArea() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            'Aegis',
+            style: GoogleFonts.comfortaa(
+              fontSize: 24,
+              fontWeight: FontWeight.bold,
+              color: AegisTheme.textPrimary,
+            ),
+          ),
+          TextButton.icon(
+            onPressed: _handleCreateWorkspace,
+            icon: const Icon(Icons.add, size: 18),
+            label: const Text('New Workspace'),
+            style: TextButton.styleFrom(
+              foregroundColor: AegisTheme.aegisBlue,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyState() {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.workspaces_outline, size: 48, color: AegisTheme.textSecondary),
+          const SizedBox(height: 16),
+          Text(
+            'No workspaces yet',
+            style: TextStyle(
+              color: AegisTheme.textPrimary,
+              fontSize: 16,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Create your first workspace to get started.',
+            style: TextStyle(
+              color: AegisTheme.textSecondary,
+              fontSize: 14,
+            ),
+          ),
+          const SizedBox(height: 24),
+          TextButton(
+            onPressed: _handleCreateWorkspace,
+            style: TextButton.styleFrom(
+              foregroundColor: AegisTheme.aegisBlue,
+            ),
+            child: const Text('+ New Workspace'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWorkspaceList() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
+          child: Text(
+            'WORKSPACES',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+              letterSpacing: 1.2,
+              color: AegisTheme.textSecondary,
+            ),
+          ),
+        ),
+        Expanded(
+          child: ListView.separated(
+            padding: EdgeInsets.zero,
+            itemCount: _workspaces.length,
+            separatorBuilder: (context, index) => const Divider(indent: 24, endIndent: 24),
+            itemBuilder: (context, index) {
+              return _buildWorkspaceRow(_workspaces[index]);
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildWorkspaceRow(Workspace workspace) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  workspace.name,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w500,
+                    color: AegisTheme.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  workspace.description,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    color: AegisTheme.textSecondary,
+                  ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '${workspace.resourceCount} resources',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AegisTheme.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 16),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              PopupMenuButton<String>(
+                icon: const Icon(Icons.more_vert, size: 20, color: AegisTheme.textSecondary),
+                splashRadius: 20,
+                padding: EdgeInsets.zero,
+                onSelected: (value) {
+                  if (value == 'edit') {
+                    _handleEdit(workspace);
+                  } else if (value == 'delete') {
+                    _handleDelete(workspace);
+                  }
+                },
+                itemBuilder: (context) => [
+                  const PopupMenuItem(
+                    value: 'edit',
+                    child: Row(
+                      children: [
+                        Icon(Icons.edit, size: 16),
+                        SizedBox(width: 12),
+                        Text('Edit'),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'delete',
+                    child: Row(
+                      children: [
+                        Icon(Icons.delete, size: 16, color: Colors.redAccent),
+                        SizedBox(width: 12),
+                        Text('Delete', style: TextStyle(color: Colors.redAccent)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton(
+                onPressed: () => _handleLaunch(workspace),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AegisTheme.aegisBlue,
+                  side: const BorderSide(color: AegisTheme.aegisBlue),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: const Text('Launch', style: TextStyle(fontWeight: FontWeight.w500)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
