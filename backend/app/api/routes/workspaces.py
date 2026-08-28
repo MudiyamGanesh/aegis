@@ -153,6 +153,33 @@ async def update_workspace(workspace_id: str, req: EditWorkspaceRequest):
     }
 
 
+@router.delete("/{workspace_id}")
+async def delete_workspace(workspace_id: str):
+    discovered = discover_workspaces()
+    
+    target_path = None
+    for path, ws in discovered:
+        if str(ws.id) == workspace_id:
+            target_path = path
+            break
+            
+    # Backward compatibility for FVS hardcoded ID
+    if not target_path and workspace_id == "demo":
+        demo_path = get_base_dir() / "demo_workspace.yaml"
+        if demo_path.exists():
+            target_path = demo_path
+            
+    if not target_path:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+        
+    try:
+        target_path.unlink(missing_ok=True)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to delete workspace: {str(e)}")
+        
+    return {"status": "deleted"}
+
+
 @router.get("/{workspace_id}")
 async def get_workspace(workspace_id: str):
     discovered = discover_workspaces()

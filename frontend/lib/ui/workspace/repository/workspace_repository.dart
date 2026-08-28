@@ -64,4 +64,18 @@ class WorkspaceRepository {
       throw Exception('Failed to connect to backend: $e');
     }
   }
+
+  Future<void> deleteWorkspace(String id) async {
+    try {
+      final response = await http.delete(
+        Uri.parse('$_baseUrl/workspaces/$id'),
+      );
+      
+      if (response.statusCode != 200 && response.statusCode != 204) {
+        throw Exception('Failed to delete workspace. Status code: ${response.statusCode}');
+      }
+    } catch (e) {
+      throw Exception('Failed to connect to backend: $e');
+    }
+  }
 }

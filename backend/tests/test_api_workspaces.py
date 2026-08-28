@@ -162,3 +162,37 @@ def test_update_workspace_not_found(mock_get_base_dir, tmp_path):
     })
     assert response.status_code == 404
 
+@patch("app.api.routes.workspaces.get_base_dir")
+def test_delete_workspace_success(mock_get_base_dir, tmp_path):
+    mock_get_base_dir.return_value = tmp_path
+    
+    # Create first
+    create_resp = client.post("/workspaces", json={
+        "name": "To Be Deleted",
+        "description": "Will be removed"
+    })
+    ws_id = create_resp.json()["id"]
+    
+    # Ensure it exists
+    yaml_files = list(tmp_path.glob("*.yaml"))
+    assert len(yaml_files) == 1
+    
+    # Now delete
+    delete_resp = client.delete(f"/workspaces/{ws_id}")
+    assert delete_resp.status_code == 200
+    assert delete_resp.json()["status"] == "deleted"
+    
+    # Verify file is gone
+    yaml_files = list(tmp_path.glob("*.yaml"))
+    assert len(yaml_files) == 0
+    
+    # Verify no longer discoverable
+    list_response = client.get("/workspaces")
+    assert len(list_response.json()) == 0
+
+@patch("app.api.routes.workspaces.get_base_dir")
+def test_delete_workspace_not_found(mock_get_base_dir, tmp_path):
+    mock_get_base_dir.return_value = tmp_path
+    response = client.delete("/workspaces/invalid-id")
+    assert response.status_code == 404
+

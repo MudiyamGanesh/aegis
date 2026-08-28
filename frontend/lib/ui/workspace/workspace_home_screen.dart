@@ -328,8 +328,109 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
     });
   }
 
-  void _handleDelete(Workspace workspace) {
-    _showSnackbar('Delete action for ${workspace.name}: Coming in later steps');
+  Future<void> _handleDelete(Workspace workspace) async {
+    bool isDeleting = false;
+    String? errorText;
+
+    await showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              backgroundColor: AegisTheme.surface,
+              title: Text(
+                'Delete Workspace',
+                style: GoogleFonts.lexend(
+                  color: AegisTheme.textPrimary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              content: SizedBox(
+                width: 400,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (errorText != null) ...[
+                      Text(
+                        errorText!,
+                        style: const TextStyle(color: Colors.redAccent, fontSize: 14),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
+                    Text(
+                      'Are you sure you want to delete "${workspace.name}"?',
+                      style: const TextStyle(
+                        color: AegisTheme.textPrimary,
+                        fontSize: 16,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'This action will permanently remove the saved workspace and cannot be undone.',
+                      style: TextStyle(
+                        color: AegisTheme.textSecondary,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: isDeleting ? null : () => Navigator.of(context).pop(),
+                  style: TextButton.styleFrom(
+                    foregroundColor: AegisTheme.textSecondary,
+                  ),
+                  child: const Text('Cancel'),
+                ),
+                TextButton(
+                  onPressed: isDeleting
+                      ? null
+                      : () async {
+                          setDialogState(() {
+                            isDeleting = true;
+                            errorText = null;
+                          });
+                          
+                          try {
+                            await _repository.deleteWorkspace(workspace.id);
+                            if (context.mounted) {
+                              Navigator.of(context).pop(true);
+                            }
+                          } catch (e) {
+                            setDialogState(() {
+                              isDeleting = false;
+                              errorText = 'Failed to delete workspace';
+                            });
+                          }
+                        },
+                  style: TextButton.styleFrom(
+                    foregroundColor: Colors.redAccent,
+                  ),
+                  child: isDeleting
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            valueColor: AlwaysStoppedAnimation<Color>(Colors.redAccent),
+                          ),
+                        )
+                      : const Text('Delete', style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    ).then((deleted) {
+      if (deleted == true) {
+        _loadWorkspaces();
+      }
+    });
   }
 
   @override
