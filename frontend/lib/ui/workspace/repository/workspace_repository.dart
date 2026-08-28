@@ -42,4 +42,26 @@ class WorkspaceRepository {
       throw Exception('Failed to connect to backend: $e');
     }
   }
+
+  Future<Workspace> updateWorkspace(String id, String name, String description) async {
+    try {
+      final response = await http.put(
+        Uri.parse('$_baseUrl/workspaces/$id'),
+        headers: {'Content-Type': 'application/json'},
+        body: json.encode({
+          'name': name,
+          'description': description,
+        }),
+      );
+      
+      if (response.statusCode == 200) {
+        final Map<String, dynamic> data = json.decode(response.body);
+        return Workspace.fromJson(data);
+      } else {
+        throw Exception('Failed to update workspace. Status code: ${response.statusCode}');
+      }
+    } catch (e) {
+      throw Exception('Failed to connect to backend: $e');
+    }
+  }
 }

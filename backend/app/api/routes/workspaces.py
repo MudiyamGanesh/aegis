@@ -101,6 +101,57 @@ async def create_workspace(req: CreateWorkspaceRequest):
         "resourceCount": 0
     }
 
+class EditWorkspaceRequest(BaseModel):
+    name: str = Field(..., min_length=1)
+    description: str = ""
+
+@router.put("/{workspace_id}")
+async def update_workspace(workspace_id: str, req: EditWorkspaceRequest):
+    name = req.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Workspace name cannot be empty")
+        
+    discovered = discover_workspaces()
+    
+    target_ws = None
+    target_path = None
+    
+    for path, ws in discovered:
+        if str(ws.id) == workspace_id:
+            target_ws = ws
+            target_path = path
+            break
+            
+    # Backward compatibility for FVS hardcoded ID
+    if not target_ws and workspace_id == "demo":
+        demo_path = get_base_dir() / "demo_workspace.yaml"
+        if demo_path.exists():
+            target_ws = load_workspace(demo_path)
+            target_path = demo_path
+            
+    if not target_ws or not target_path:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+        
+    # Update properties
+    target_ws.name = name
+    if req.description:
+        target_ws.metadata["description"] = req.description.strip()
+    elif "description" in target_ws.metadata:
+        del target_ws.metadata["description"]
+        
+    # Save back to the exact same file
+    try:
+        save_workspace(target_ws, target_path)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+        
+    return {
+        "id": str(target_ws.id),
+        "name": target_ws.name,
+        "description": target_ws.metadata.get("description", ""),
+        "resourceCount": len(target_ws.resources)
+    }
+
 
 @router.get("/{workspace_id}")
 async def get_workspace(workspace_id: str):

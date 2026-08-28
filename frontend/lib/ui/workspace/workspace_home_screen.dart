@@ -191,8 +191,141 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
     _showSnackbar('Launch action for ${workspace.name}: Coming in later steps');
   }
 
-  void _handleEdit(Workspace workspace) {
-    _showSnackbar('Edit action for ${workspace.name}: Coming in later steps');
+  Future<void> _handleEdit(Workspace workspace) async {
+    final nameController = TextEditingController(text: workspace.name);
+    final descriptionController = TextEditingController(text: workspace.description);
+    final formKey = GlobalKey<FormState>();
+    bool isSaving = false;
+    String? errorText;
+
+    await showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              backgroundColor: AegisTheme.surface,
+              title: Text(
+                'Edit Workspace',
+                style: GoogleFonts.lexend(
+                  color: AegisTheme.textPrimary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              content: Form(
+                key: formKey,
+                child: SizedBox(
+                  width: 400,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (errorText != null) ...[
+                        Text(
+                          errorText!,
+                          style: const TextStyle(color: Colors.redAccent, fontSize: 14),
+                        ),
+                        const SizedBox(height: 16),
+                      ],
+                      TextFormField(
+                        controller: nameController,
+                        style: const TextStyle(color: AegisTheme.textPrimary),
+                        decoration: const InputDecoration(
+                          labelText: 'Workspace Name',
+                          labelStyle: TextStyle(color: AegisTheme.textSecondary),
+                          enabledBorder: OutlineInputBorder(
+                            borderSide: BorderSide(color: Colors.white24),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderSide: BorderSide(color: AegisTheme.aegisBlue),
+                          ),
+                        ),
+                        validator: (value) {
+                          if (value == null || value.trim().isEmpty) {
+                            return 'Workspace name is required';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 16),
+                      TextFormField(
+                        controller: descriptionController,
+                        style: const TextStyle(color: AegisTheme.textPrimary),
+                        decoration: const InputDecoration(
+                          labelText: 'Description (Optional)',
+                          labelStyle: TextStyle(color: AegisTheme.textSecondary),
+                          enabledBorder: OutlineInputBorder(
+                            borderSide: BorderSide(color: Colors.white24),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderSide: BorderSide(color: AegisTheme.aegisBlue),
+                          ),
+                        ),
+                        maxLines: 2,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: isSaving ? null : () => Navigator.of(context).pop(),
+                  style: TextButton.styleFrom(
+                    foregroundColor: AegisTheme.textSecondary,
+                  ),
+                  child: const Text('Cancel'),
+                ),
+                TextButton(
+                  onPressed: isSaving
+                      ? null
+                      : () async {
+                          if (formKey.currentState!.validate()) {
+                            setDialogState(() {
+                              isSaving = true;
+                              errorText = null;
+                            });
+                            
+                            try {
+                              await _repository.updateWorkspace(
+                                workspace.id,
+                                nameController.text.trim(),
+                                descriptionController.text.trim(),
+                              );
+                              if (context.mounted) {
+                                Navigator.of(context).pop(true);
+                              }
+                            } catch (e) {
+                              setDialogState(() {
+                                isSaving = false;
+                                errorText = 'Failed to update workspace';
+                              });
+                            }
+                          }
+                        },
+                  style: TextButton.styleFrom(
+                    foregroundColor: AegisTheme.aegisBlue,
+                  ),
+                  child: isSaving
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            valueColor: AlwaysStoppedAnimation<Color>(AegisTheme.aegisBlue),
+                          ),
+                        )
+                      : const Text('Save', style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    ).then((saved) {
+      if (saved == true) {
+        _loadWorkspaces();
+      }
+    });
   }
 
   void _handleDelete(Workspace workspace) {

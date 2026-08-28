@@ -120,3 +120,45 @@ def test_create_workspace_empty_name(mock_get_base_dir, tmp_path):
     yaml_files = list(tmp_path.glob("*.yaml"))
     assert len(yaml_files) == 0
 
+@patch("app.api.routes.workspaces.get_base_dir")
+def test_update_workspace_success(mock_get_base_dir, tmp_path):
+    mock_get_base_dir.return_value = tmp_path
+    
+    # Create first
+    create_resp = client.post("/workspaces", json={
+        "name": "Old Name",
+        "description": "Old Description"
+    })
+    ws_id = create_resp.json()["id"]
+    
+    # Now update
+    update_resp = client.put(f"/workspaces/{ws_id}", json={
+        "name": "New Name",
+        "description": "New Description"
+    })
+    
+    assert update_resp.status_code == 200
+    data = update_resp.json()
+    assert data["name"] == "New Name"
+    assert data["description"] == "New Description"
+    
+    # Verify it updated in the file but didn't create a new one
+    yaml_files = list(tmp_path.glob("*.yaml"))
+    assert len(yaml_files) == 1
+    
+    # Read the yaml file directly to confirm
+    import yaml
+    with open(yaml_files[0], "r") as f:
+        saved_data = yaml.safe_load(f)
+        assert saved_data["name"] == "New Name"
+        assert saved_data["metadata"]["description"] == "New Description"
+
+@patch("app.api.routes.workspaces.get_base_dir")
+def test_update_workspace_not_found(mock_get_base_dir, tmp_path):
+    mock_get_base_dir.return_value = tmp_path
+    response = client.put("/workspaces/invalid-id", json={
+        "name": "New Name",
+        "description": "New Description"
+    })
+    assert response.status_code == 404
+
