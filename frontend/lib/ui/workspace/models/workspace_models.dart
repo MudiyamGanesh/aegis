@@ -10,4 +10,13 @@ class Workspace {
     required this.description,
     required this.resourceCount,
   });
+
+  factory Workspace.fromJson(Map<String, dynamic> json) {
+    return Workspace(
+      id: json['id'] as String,
+      name: json['name'] as String,
+      description: json['description'] as String? ?? '',
+      resourceCount: json['resourceCount'] as int? ?? 0,
+    );
+  }
 }

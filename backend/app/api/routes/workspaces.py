@@ -2,7 +2,7 @@ import asyncio
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException
 from fastapi.responses import JSONResponse
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Tuple
 import json
 
 from app.storage.yaml_loader import load_workspace
@@ -15,33 +15,74 @@ router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 # In a real app this would use Redis/PubSub, but this is FVS
 active_connections: Dict[str, List[WebSocket]] = {}
 
-def get_demo_workspace_path() -> Path:
-    # Look for demo_workspace.yaml in backend root
-    base_dir = Path(__file__).parent.parent.parent.parent
-    path = base_dir / "demo_workspace.yaml"
-    if not path.exists():
-        raise HTTPException(status_code=404, detail="Demo workspace not found")
-    return path
+def get_base_dir() -> Path:
+    return Path(__file__).parent.parent.parent.parent
+
+def discover_workspaces() -> List[Tuple[Path, Workspace]]:
+    """Scans the base directory for valid YAML workspace definitions."""
+    base_dir = get_base_dir()
+    workspaces = []
+    
+    if not base_dir.exists():
+        return workspaces
+        
+    for yaml_file in base_dir.glob("*.yaml"):
+        try:
+            ws = load_workspace(yaml_file)
+            workspaces.append((yaml_file, ws))
+        except Exception:
+            # Safely ignore invalid yaml files
+            pass
+            
+    return workspaces
+
+@router.get("")
+@router.get("/")
+async def list_workspaces():
+    discovered = discover_workspaces()
+    result = []
+    for _, ws in discovered:
+        result.append({
+            "id": str(ws.id),
+            "name": ws.name,
+            "description": ws.metadata.get("description", ""),
+            "resourceCount": len(ws.resources)
+        })
+    return result
 
 @router.get("/{workspace_id}")
 async def get_workspace(workspace_id: str):
-    if workspace_id != "demo":
-        raise HTTPException(status_code=404, detail="Only 'demo' workspace is supported in FVS")
-    
-    path = get_demo_workspace_path()
-    workspace = load_workspace(path)
-    
-    # Return as dict, handling UUIDs and Enums
-    # A simple json.loads(workspace.model_dump_json()) works cleanly
-    return json.loads(workspace.model_dump_json())
+    discovered = discover_workspaces()
+    for _, ws in discovered:
+        if str(ws.id) == workspace_id:
+            return json.loads(ws.model_dump_json())
+            
+    # Backward compatibility for FVS hardcoded ID
+    if workspace_id == "demo":
+        path = get_base_dir() / "demo_workspace.yaml"
+        if path.exists():
+            ws = load_workspace(path)
+            return json.loads(ws.model_dump_json())
+
+    raise HTTPException(status_code=404, detail="Workspace not found")
 
 @router.post("/{workspace_id}/execute")
 async def execute_workspace(workspace_id: str):
-    if workspace_id != "demo":
-        raise HTTPException(status_code=404, detail="Only 'demo' workspace is supported in FVS")
-        
-    path = get_demo_workspace_path()
-    workspace = load_workspace(path)
+    workspace = None
+    discovered = discover_workspaces()
+    for _, ws in discovered:
+        if str(ws.id) == workspace_id:
+            workspace = ws
+            break
+            
+    # Backward compatibility for FVS hardcoded ID
+    if not workspace and workspace_id == "demo":
+        path = get_base_dir() / "demo_workspace.yaml"
+        if path.exists():
+            workspace = load_workspace(path)
+            
+    if not workspace:
+        raise HTTPException(status_code=404, detail="Workspace not found")
     
     # Define an event callback that broadcasts to websockets
     async def broadcast_event(event_data: dict):

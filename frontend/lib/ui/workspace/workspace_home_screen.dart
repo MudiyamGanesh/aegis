@@ -16,6 +16,7 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
   final WorkspaceRepository _repository = WorkspaceRepository();
   List<Workspace> _workspaces = [];
   bool _isLoading = true;
+  bool _hasError = false;
 
   @override
   void initState() {
@@ -26,6 +27,7 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
   Future<void> _loadWorkspaces() async {
     setState(() {
       _isLoading = true;
+      _hasError = false;
     });
     
     try {
@@ -37,6 +39,7 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
     } catch (e) {
       setState(() {
         _isLoading = false;
+        _hasError = true;
       });
       _showSnackbar('Failed to load workspaces');
     }
@@ -75,6 +78,8 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
             const Divider(),
             if (_isLoading)
               const Expanded(child: Center(child: CircularProgressIndicator()))
+            else if (_hasError)
+              Expanded(child: _buildErrorState())
             else if (_workspaces.isEmpty)
               Expanded(child: _buildEmptyState())
             else
@@ -105,6 +110,44 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
             label: const Text('New Workspace'),
             style: TextButton.styleFrom(
               foregroundColor: AegisTheme.aegisBlue,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildErrorState() {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.cloud_off, size: 48, color: AegisTheme.textSecondary),
+          const SizedBox(height: 16),
+          Text(
+            'Unable to connect',
+            style: TextStyle(
+              color: AegisTheme.textPrimary,
+              fontSize: 16,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Could not reach the Aegis backend.',
+            style: TextStyle(
+              color: AegisTheme.textSecondary,
+              fontSize: 14,
+            ),
+          ),
+          const SizedBox(height: 24),
+          OutlinedButton.icon(
+            onPressed: _loadWorkspaces,
+            icon: const Icon(Icons.refresh, size: 16),
+            label: const Text('Retry'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AegisTheme.textPrimary,
+              side: const BorderSide(color: AegisTheme.textSecondary),
             ),
           ),
         ],
@@ -208,7 +251,7 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  '${workspace.resourceCount} resources',
+                  '${workspace.resourceCount} resource${workspace.resourceCount == 1 ? '' : 's'}',
                   style: const TextStyle(
                     fontSize: 12,
                     color: AegisTheme.textSecondary,
