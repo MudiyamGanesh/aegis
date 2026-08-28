@@ -3,9 +3,13 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException
 from fastapi.responses import JSONResponse
 from pathlib import Path
 from typing import Dict, List, Tuple
+from pydantic import BaseModel, Field
 import json
+import re
+import uuid
 
 from app.storage.yaml_loader import load_workspace
+from app.storage.yaml_saver import save_workspace
 from app.core.dependencies import get_orchestrator
 from app.domain.workspace import Workspace
 
@@ -49,6 +53,54 @@ async def list_workspaces():
             "resourceCount": len(ws.resources)
         })
     return result
+
+class CreateWorkspaceRequest(BaseModel):
+    name: str = Field(..., min_length=1)
+    description: str = ""
+
+@router.post("")
+@router.post("/")
+async def create_workspace(req: CreateWorkspaceRequest):
+    # Validate name is not empty or just whitespace
+    name = req.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Workspace name cannot be empty")
+        
+    # Generate unique ID
+    ws_id = uuid.uuid4()
+    
+    # Generate safe filename
+    safe_name = re.sub(r'[^a-zA-Z0-9_\-]', '_', name.lower())
+    # Add short hash to prevent collision
+    file_suffix = str(ws_id).split('-')[0]
+    filename = f"{safe_name}_{file_suffix}.yaml"
+    
+    filepath = get_base_dir() / filename
+    
+    # Create domain object
+    workspace = Workspace(
+        id=ws_id,
+        name=name,
+        metadata={"description": req.description.strip()} if req.description else {},
+        resources=[],
+        dependencies=[],
+        config={}
+    )
+    
+    # Save to yaml
+    try:
+        save_workspace(workspace, filepath)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+        
+    # Return lightweight summary
+    return {
+        "id": str(workspace.id),
+        "name": workspace.name,
+        "description": workspace.metadata.get("description", ""),
+        "resourceCount": 0
+    }
+
 
 @router.get("/{workspace_id}")
 async def get_workspace(workspace_id: str):

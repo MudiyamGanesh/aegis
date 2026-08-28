@@ -76,3 +76,47 @@ def test_get_workspace_not_found(mock_get_base_dir, tmp_path):
     mock_get_base_dir.return_value = tmp_path
     response = client.get("/workspaces/invalid-id")
     assert response.status_code == 404
+
+@patch("app.api.routes.workspaces.get_base_dir")
+def test_create_workspace_success(mock_get_base_dir, tmp_path):
+    mock_get_base_dir.return_value = tmp_path
+    
+    # 1. Create a workspace
+    response = client.post("/workspaces", json={
+        "name": "My New Workspace",
+        "description": "A test description"
+    })
+    
+    assert response.status_code == 200
+    data = response.json()
+    assert data["name"] == "My New Workspace"
+    assert data["description"] == "A test description"
+    assert data["resourceCount"] == 0
+    assert "id" in data
+    
+    # 2. Verify file was created
+    yaml_files = list(tmp_path.glob("*.yaml"))
+    assert len(yaml_files) == 1
+    assert "my_new_workspace" in yaml_files[0].name
+    
+    # 3. Verify it's discoverable
+    list_response = client.get("/workspaces")
+    assert len(list_response.json()) == 1
+    assert list_response.json()[0]["id"] == data["id"]
+
+@patch("app.api.routes.workspaces.get_base_dir")
+def test_create_workspace_empty_name(mock_get_base_dir, tmp_path):
+    mock_get_base_dir.return_value = tmp_path
+    
+    response = client.post("/workspaces", json={
+        "name": "   ",
+        "description": "Empty name test"
+    })
+    
+    assert response.status_code == 400
+    assert "empty" in response.json()["detail"]
+    
+    # Verify no file was created
+    yaml_files = list(tmp_path.glob("*.yaml"))
+    assert len(yaml_files) == 0
+

@@ -51,8 +51,140 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
     );
   }
 
-  void _handleCreateWorkspace() {
-    _showSnackbar('Create Workspace action: Coming in Step 3');
+  Future<void> _handleCreateWorkspace() async {
+    final nameController = TextEditingController();
+    final descriptionController = TextEditingController();
+    final formKey = GlobalKey<FormState>();
+    bool isCreating = false;
+    String? errorText;
+
+    await showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              backgroundColor: AegisTheme.surface,
+              title: Text(
+                'Create Workspace',
+                style: GoogleFonts.lexend(
+                  color: AegisTheme.textPrimary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              content: Form(
+                key: formKey,
+                child: SizedBox(
+                  width: 400,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (errorText != null) ...[
+                        Text(
+                          errorText!,
+                          style: const TextStyle(color: Colors.redAccent, fontSize: 14),
+                        ),
+                        const SizedBox(height: 16),
+                      ],
+                      TextFormField(
+                        controller: nameController,
+                        style: const TextStyle(color: AegisTheme.textPrimary),
+                        decoration: const InputDecoration(
+                          labelText: 'Workspace Name',
+                          labelStyle: TextStyle(color: AegisTheme.textSecondary),
+                          enabledBorder: OutlineInputBorder(
+                            borderSide: BorderSide(color: Colors.white24),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderSide: BorderSide(color: AegisTheme.aegisBlue),
+                          ),
+                        ),
+                        validator: (value) {
+                          if (value == null || value.trim().isEmpty) {
+                            return 'Workspace name is required';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 16),
+                      TextFormField(
+                        controller: descriptionController,
+                        style: const TextStyle(color: AegisTheme.textPrimary),
+                        decoration: const InputDecoration(
+                          labelText: 'Description (Optional)',
+                          labelStyle: TextStyle(color: AegisTheme.textSecondary),
+                          enabledBorder: OutlineInputBorder(
+                            borderSide: BorderSide(color: Colors.white24),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderSide: BorderSide(color: AegisTheme.aegisBlue),
+                          ),
+                        ),
+                        maxLines: 2,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: isCreating ? null : () => Navigator.of(context).pop(),
+                  style: TextButton.styleFrom(
+                    foregroundColor: AegisTheme.textSecondary,
+                  ),
+                  child: const Text('Cancel'),
+                ),
+                TextButton(
+                  onPressed: isCreating
+                      ? null
+                      : () async {
+                          if (formKey.currentState!.validate()) {
+                            setDialogState(() {
+                              isCreating = true;
+                              errorText = null;
+                            });
+                            
+                            try {
+                              await _repository.createWorkspace(
+                                nameController.text.trim(),
+                                descriptionController.text.trim(),
+                              );
+                              if (context.mounted) {
+                                Navigator.of(context).pop(true);
+                              }
+                            } catch (e) {
+                              setDialogState(() {
+                                isCreating = false;
+                                errorText = 'Failed to create workspace';
+                              });
+                            }
+                          }
+                        },
+                  style: TextButton.styleFrom(
+                    foregroundColor: AegisTheme.aegisBlue,
+                  ),
+                  child: isCreating
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            valueColor: AlwaysStoppedAnimation<Color>(AegisTheme.aegisBlue),
+                          ),
+                        )
+                      : const Text('Create Workspace', style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    ).then((created) {
+      if (created == true) {
+        _loadWorkspaces();
+      }
+    });
   }
 
   void _handleLaunch(Workspace workspace) {
