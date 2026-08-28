@@ -12,16 +12,18 @@ void main() async {
   await windowManager.ensureInitialized();
   
   WindowOptions windowOptions = const WindowOptions(
-    size: Size(800, 600),
-    minimumSize: Size(800, 600),
+    size: Size(450, 700),
+    minimumSize: Size(400, 600),
     center: true,
     backgroundColor: Colors.transparent,
     skipTaskbar: false,
+    alwaysOnTop: true,
     titleBarStyle: TitleBarStyle.normal,
     title: 'Aegis',
   );
   
   await windowManager.waitUntilReadyToShow(windowOptions, () async {
+    await windowManager.setResizable(false);
     await windowManager.show();
     await windowManager.focus();
   });

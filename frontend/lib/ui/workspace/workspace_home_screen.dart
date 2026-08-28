@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:window_manager/window_manager.dart';
 
 import '../../core/theme.dart';
 import 'models/workspace_models.dart';
@@ -57,6 +58,11 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
     final formKey = GlobalKey<FormState>();
     bool isCreating = false;
     String? errorText;
+
+    await windowManager.setAlwaysOnTop(false);
+    await windowManager.setResizable(true);
+    await windowManager.maximize();
+    if (!mounted) return;
 
     await showDialog(
       context: context,
@@ -180,7 +186,10 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
           },
         );
       },
-    ).then((created) {
+    ).then((created) async {
+      await windowManager.unmaximize();
+      await windowManager.setResizable(false);
+      await windowManager.setAlwaysOnTop(true);
       if (created == true) {
         _loadWorkspaces();
       }
@@ -197,6 +206,11 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
     final formKey = GlobalKey<FormState>();
     bool isSaving = false;
     String? errorText;
+
+    await windowManager.setAlwaysOnTop(false);
+    await windowManager.setResizable(true);
+    await windowManager.maximize();
+    if (!mounted) return;
 
     await showDialog(
       context: context,
@@ -321,7 +335,10 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
           },
         );
       },
-    ).then((saved) {
+    ).then((saved) async {
+      await windowManager.unmaximize();
+      await windowManager.setResizable(false);
+      await windowManager.setAlwaysOnTop(true);
       if (saved == true) {
         _loadWorkspaces();
       }
