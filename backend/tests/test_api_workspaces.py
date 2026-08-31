@@ -33,20 +33,20 @@ config: {{}}
     file_path.write_text(yaml_content)
     return file_path, ws_id
 
-@patch("app.api.routes.workspaces.get_base_dir")
-def test_list_workspaces_empty(mock_get_base_dir, tmp_path):
+@patch("app.api.routes.workspaces.get_workspace_storage_dir")
+def test_list_workspaces_empty(mock_get_workspace_storage_dir, tmp_path):
     # Mock base_dir to point to empty tmp_path
-    mock_get_base_dir.return_value = tmp_path
+    mock_get_workspace_storage_dir.return_value = tmp_path
     
     response = client.get("/workspaces")
     assert response.status_code == 200
     assert response.json() == []
 
-@patch("app.api.routes.workspaces.get_base_dir")
-def test_list_workspaces_with_data(mock_get_base_dir, tmp_path, mock_workspace_yaml):
+@patch("app.api.routes.workspaces.get_workspace_storage_dir")
+def test_list_workspaces_with_data(mock_get_workspace_storage_dir, tmp_path, mock_workspace_yaml):
     yaml_file, ws_id = mock_workspace_yaml
     # Mock base_dir to point to tmp_path containing our mock yaml
-    mock_get_base_dir.return_value = tmp_path
+    mock_get_workspace_storage_dir.return_value = tmp_path
     
     response = client.get("/workspaces")
     assert response.status_code == 200
@@ -58,10 +58,10 @@ def test_list_workspaces_with_data(mock_get_base_dir, tmp_path, mock_workspace_y
     assert data[0]["description"] == "Test description"
     assert data[0]["resourceCount"] == 1
 
-@patch("app.api.routes.workspaces.get_base_dir")
-def test_get_workspace_by_id(mock_get_base_dir, tmp_path, mock_workspace_yaml):
+@patch("app.api.routes.workspaces.get_workspace_storage_dir")
+def test_get_workspace_by_id(mock_get_workspace_storage_dir, tmp_path, mock_workspace_yaml):
     yaml_file, ws_id = mock_workspace_yaml
-    mock_get_base_dir.return_value = tmp_path
+    mock_get_workspace_storage_dir.return_value = tmp_path
     
     response = client.get(f"/workspaces/{ws_id}")
     assert response.status_code == 200
@@ -71,15 +71,15 @@ def test_get_workspace_by_id(mock_get_base_dir, tmp_path, mock_workspace_yaml):
     assert data["name"] == "Test Workspace"
     assert len(data["resources"]) == 1
 
-@patch("app.api.routes.workspaces.get_base_dir")
-def test_get_workspace_not_found(mock_get_base_dir, tmp_path):
-    mock_get_base_dir.return_value = tmp_path
+@patch("app.api.routes.workspaces.get_workspace_storage_dir")
+def test_get_workspace_not_found(mock_get_workspace_storage_dir, tmp_path):
+    mock_get_workspace_storage_dir.return_value = tmp_path
     response = client.get("/workspaces/invalid-id")
     assert response.status_code == 404
 
-@patch("app.api.routes.workspaces.get_base_dir")
-def test_create_workspace_success(mock_get_base_dir, tmp_path):
-    mock_get_base_dir.return_value = tmp_path
+@patch("app.api.routes.workspaces.get_workspace_storage_dir")
+def test_create_workspace_success(mock_get_workspace_storage_dir, tmp_path):
+    mock_get_workspace_storage_dir.return_value = tmp_path
     
     # 1. Create a workspace
     response = client.post("/workspaces", json={
@@ -104,9 +104,9 @@ def test_create_workspace_success(mock_get_base_dir, tmp_path):
     assert len(list_response.json()) == 1
     assert list_response.json()[0]["id"] == data["id"]
 
-@patch("app.api.routes.workspaces.get_base_dir")
-def test_create_workspace_empty_name(mock_get_base_dir, tmp_path):
-    mock_get_base_dir.return_value = tmp_path
+@patch("app.api.routes.workspaces.get_workspace_storage_dir")
+def test_create_workspace_empty_name(mock_get_workspace_storage_dir, tmp_path):
+    mock_get_workspace_storage_dir.return_value = tmp_path
     
     response = client.post("/workspaces", json={
         "name": "   ",
@@ -120,9 +120,9 @@ def test_create_workspace_empty_name(mock_get_base_dir, tmp_path):
     yaml_files = list(tmp_path.glob("*.yaml"))
     assert len(yaml_files) == 0
 
-@patch("app.api.routes.workspaces.get_base_dir")
-def test_update_workspace_success(mock_get_base_dir, tmp_path):
-    mock_get_base_dir.return_value = tmp_path
+@patch("app.api.routes.workspaces.get_workspace_storage_dir")
+def test_update_workspace_success(mock_get_workspace_storage_dir, tmp_path):
+    mock_get_workspace_storage_dir.return_value = tmp_path
     
     # Create first
     create_resp = client.post("/workspaces", json={
@@ -153,18 +153,18 @@ def test_update_workspace_success(mock_get_base_dir, tmp_path):
         assert saved_data["name"] == "New Name"
         assert saved_data["metadata"]["description"] == "New Description"
 
-@patch("app.api.routes.workspaces.get_base_dir")
-def test_update_workspace_not_found(mock_get_base_dir, tmp_path):
-    mock_get_base_dir.return_value = tmp_path
+@patch("app.api.routes.workspaces.get_workspace_storage_dir")
+def test_update_workspace_not_found(mock_get_workspace_storage_dir, tmp_path):
+    mock_get_workspace_storage_dir.return_value = tmp_path
     response = client.put("/workspaces/invalid-id", json={
         "name": "New Name",
         "description": "New Description"
     })
     assert response.status_code == 404
 
-@patch("app.api.routes.workspaces.get_base_dir")
-def test_delete_workspace_success(mock_get_base_dir, tmp_path):
-    mock_get_base_dir.return_value = tmp_path
+@patch("app.api.routes.workspaces.get_workspace_storage_dir")
+def test_delete_workspace_success(mock_get_workspace_storage_dir, tmp_path):
+    mock_get_workspace_storage_dir.return_value = tmp_path
     
     # Create first
     create_resp = client.post("/workspaces", json={
@@ -190,9 +190,9 @@ def test_delete_workspace_success(mock_get_base_dir, tmp_path):
     list_response = client.get("/workspaces")
     assert len(list_response.json()) == 0
 
-@patch("app.api.routes.workspaces.get_base_dir")
-def test_delete_workspace_not_found(mock_get_base_dir, tmp_path):
-    mock_get_base_dir.return_value = tmp_path
+@patch("app.api.routes.workspaces.get_workspace_storage_dir")
+def test_delete_workspace_not_found(mock_get_workspace_storage_dir, tmp_path):
+    mock_get_workspace_storage_dir.return_value = tmp_path
     response = client.delete("/workspaces/invalid-id")
     assert response.status_code == 404
 

@@ -12,6 +12,7 @@ from app.storage.yaml_loader import load_workspace
 from app.storage.yaml_saver import save_workspace
 from app.core.dependencies import get_orchestrator
 from app.domain.workspace import Workspace
+from app.storage.paths import get_workspace_storage_dir, get_backend_root_dir
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 
@@ -19,12 +20,9 @@ router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 # In a real app this would use Redis/PubSub, but this is FVS
 active_connections: Dict[str, List[WebSocket]] = {}
 
-def get_base_dir() -> Path:
-    return Path(__file__).parent.parent.parent.parent
-
 def discover_workspaces() -> List[Tuple[Path, Workspace]]:
-    """Scans the base directory for valid YAML workspace definitions."""
-    base_dir = get_base_dir()
+    """Scans the workspace storage directory for valid YAML workspace definitions."""
+    base_dir = get_workspace_storage_dir()
     workspaces = []
     
     if not base_dir.exists():
@@ -75,7 +73,7 @@ async def create_workspace(req: CreateWorkspaceRequest):
     file_suffix = str(ws_id).split('-')[0]
     filename = f"{safe_name}_{file_suffix}.yaml"
     
-    filepath = get_base_dir() / filename
+    filepath = get_workspace_storage_dir() / filename
     
     # Create domain object
     workspace = Workspace(
@@ -124,7 +122,7 @@ async def update_workspace(workspace_id: str, req: EditWorkspaceRequest):
             
     # Backward compatibility for FVS hardcoded ID
     if not target_ws and workspace_id == "demo":
-        demo_path = get_base_dir() / "demo_workspace.yaml"
+        demo_path = get_backend_root_dir() / "demo_workspace.yaml"
         if demo_path.exists():
             target_ws = load_workspace(demo_path)
             target_path = demo_path
@@ -165,7 +163,7 @@ async def delete_workspace(workspace_id: str):
             
     # Backward compatibility for FVS hardcoded ID
     if not target_path and workspace_id == "demo":
-        demo_path = get_base_dir() / "demo_workspace.yaml"
+        demo_path = get_backend_root_dir() / "demo_workspace.yaml"
         if demo_path.exists():
             target_path = demo_path
             
@@ -189,7 +187,7 @@ async def get_workspace(workspace_id: str):
             
     # Backward compatibility for FVS hardcoded ID
     if workspace_id == "demo":
-        path = get_base_dir() / "demo_workspace.yaml"
+        path = get_backend_root_dir() / "demo_workspace.yaml"
         if path.exists():
             ws = load_workspace(path)
             return json.loads(ws.model_dump_json())
@@ -207,7 +205,7 @@ async def execute_workspace(workspace_id: str):
             
     # Backward compatibility for FVS hardcoded ID
     if not workspace and workspace_id == "demo":
-        path = get_base_dir() / "demo_workspace.yaml"
+        path = get_backend_root_dir() / "demo_workspace.yaml"
         if path.exists():
             workspace = load_workspace(path)
             
