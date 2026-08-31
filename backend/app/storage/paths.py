@@ -22,8 +22,3 @@ def get_workspace_storage_dir() -> Path:
     storage_dir = get_aegis_data_dir() / "Workspaces"
     storage_dir.mkdir(parents=True, exist_ok=True)
     return storage_dir
-    
-def get_backend_root_dir() -> Path:
-    """Gets the root directory of the backend repository (for demo/fixture fallback)."""
-    # __file__ is backend/app/storage/paths.py
-    return Path(__file__).parent.parent.parent

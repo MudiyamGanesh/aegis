@@ -12,7 +12,7 @@ from app.storage.yaml_loader import load_workspace
 from app.storage.yaml_saver import save_workspace
 from app.core.dependencies import get_orchestrator
 from app.domain.workspace import Workspace
-from app.storage.paths import get_workspace_storage_dir, get_backend_root_dir
+from app.storage.paths import get_workspace_storage_dir
 from app.storage.discovery import discover_workspaces, get_workspace_by_id
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
