@@ -1,9 +1,9 @@
 import pytest
 from fastapi.testclient import TestClient
-from unittest.mock import patch
 from pathlib import Path
 import json
 import uuid
+import os
 
 from app.api.app import create_app
 from app.api.routes.workspaces import router
@@ -11,8 +11,16 @@ from app.api.routes.workspaces import router
 app = create_app()
 client = TestClient(app)
 
+@pytest.fixture(autouse=True)
+def mock_storage_env(monkeypatch, tmp_path):
+    """Automatically mock the storage directory using AEGIS_DATA_DIR env var for all tests."""
+    monkeypatch.setenv("AEGIS_DATA_DIR", str(tmp_path))
+    # Paths will resolve to tmp_path / "Workspaces"
+    return tmp_path / "Workspaces"
+
 @pytest.fixture
-def mock_workspace_yaml(tmp_path):
+def mock_workspace_yaml(mock_storage_env):
+    mock_storage_env.mkdir(parents=True, exist_ok=True)
     ws_id = str(uuid.uuid4())
     yaml_content = f"""
 id: "{ws_id}"
@@ -29,25 +37,17 @@ resources:
 dependencies: []
 config: {{}}
     """
-    file_path = tmp_path / "test_workspace.yaml"
+    file_path = mock_storage_env / "test_workspace.yaml"
     file_path.write_text(yaml_content)
     return file_path, ws_id
 
-@patch("app.api.routes.workspaces.get_workspace_storage_dir")
-def test_list_workspaces_empty(mock_get_workspace_storage_dir, tmp_path):
-    # Mock base_dir to point to empty tmp_path
-    mock_get_workspace_storage_dir.return_value = tmp_path
-    
+def test_list_workspaces_empty(mock_storage_env):
     response = client.get("/workspaces")
     assert response.status_code == 200
     assert response.json() == []
 
-@patch("app.api.routes.workspaces.get_workspace_storage_dir")
-def test_list_workspaces_with_data(mock_get_workspace_storage_dir, tmp_path, mock_workspace_yaml):
+def test_list_workspaces_with_data(mock_workspace_yaml):
     yaml_file, ws_id = mock_workspace_yaml
-    # Mock base_dir to point to tmp_path containing our mock yaml
-    mock_get_workspace_storage_dir.return_value = tmp_path
-    
     response = client.get("/workspaces")
     assert response.status_code == 200
     
@@ -58,11 +58,8 @@ def test_list_workspaces_with_data(mock_get_workspace_storage_dir, tmp_path, moc
     assert data[0]["description"] == "Test description"
     assert data[0]["resourceCount"] == 1
 
-@patch("app.api.routes.workspaces.get_workspace_storage_dir")
-def test_get_workspace_by_id(mock_get_workspace_storage_dir, tmp_path, mock_workspace_yaml):
+def test_get_workspace_by_id(mock_workspace_yaml):
     yaml_file, ws_id = mock_workspace_yaml
-    mock_get_workspace_storage_dir.return_value = tmp_path
-    
     response = client.get(f"/workspaces/{ws_id}")
     assert response.status_code == 200
     
@@ -71,16 +68,11 @@ def test_get_workspace_by_id(mock_get_workspace_storage_dir, tmp_path, mock_work
     assert data["name"] == "Test Workspace"
     assert len(data["resources"]) == 1
 
-@patch("app.api.routes.workspaces.get_workspace_storage_dir")
-def test_get_workspace_not_found(mock_get_workspace_storage_dir, tmp_path):
-    mock_get_workspace_storage_dir.return_value = tmp_path
+def test_get_workspace_not_found():
     response = client.get("/workspaces/invalid-id")
     assert response.status_code == 404
 
-@patch("app.api.routes.workspaces.get_workspace_storage_dir")
-def test_create_workspace_success(mock_get_workspace_storage_dir, tmp_path):
-    mock_get_workspace_storage_dir.return_value = tmp_path
-    
+def test_create_workspace_success(mock_storage_env):
     # 1. Create a workspace
     response = client.post("/workspaces", json={
         "name": "My New Workspace",
@@ -95,7 +87,7 @@ def test_create_workspace_success(mock_get_workspace_storage_dir, tmp_path):
     assert "id" in data
     
     # 2. Verify file was created
-    yaml_files = list(tmp_path.glob("*.yaml"))
+    yaml_files = list(mock_storage_env.glob("*.yaml"))
     assert len(yaml_files) == 1
     assert "my_new_workspace" in yaml_files[0].name
     
@@ -104,10 +96,7 @@ def test_create_workspace_success(mock_get_workspace_storage_dir, tmp_path):
     assert len(list_response.json()) == 1
     assert list_response.json()[0]["id"] == data["id"]
 
-@patch("app.api.routes.workspaces.get_workspace_storage_dir")
-def test_create_workspace_empty_name(mock_get_workspace_storage_dir, tmp_path):
-    mock_get_workspace_storage_dir.return_value = tmp_path
-    
+def test_create_workspace_empty_name(mock_storage_env):
     response = client.post("/workspaces", json={
         "name": "   ",
         "description": "Empty name test"
@@ -117,13 +106,11 @@ def test_create_workspace_empty_name(mock_get_workspace_storage_dir, tmp_path):
     assert "empty" in response.json()["detail"]
     
     # Verify no file was created
-    yaml_files = list(tmp_path.glob("*.yaml"))
-    assert len(yaml_files) == 0
+    if mock_storage_env.exists():
+        yaml_files = list(mock_storage_env.glob("*.yaml"))
+        assert len(yaml_files) == 0
 
-@patch("app.api.routes.workspaces.get_workspace_storage_dir")
-def test_update_workspace_success(mock_get_workspace_storage_dir, tmp_path):
-    mock_get_workspace_storage_dir.return_value = tmp_path
-    
+def test_update_workspace_success(mock_storage_env):
     # Create first
     create_resp = client.post("/workspaces", json={
         "name": "Old Name",
@@ -143,7 +130,7 @@ def test_update_workspace_success(mock_get_workspace_storage_dir, tmp_path):
     assert data["description"] == "New Description"
     
     # Verify it updated in the file but didn't create a new one
-    yaml_files = list(tmp_path.glob("*.yaml"))
+    yaml_files = list(mock_storage_env.glob("*.yaml"))
     assert len(yaml_files) == 1
     
     # Read the yaml file directly to confirm
@@ -153,19 +140,14 @@ def test_update_workspace_success(mock_get_workspace_storage_dir, tmp_path):
         assert saved_data["name"] == "New Name"
         assert saved_data["metadata"]["description"] == "New Description"
 
-@patch("app.api.routes.workspaces.get_workspace_storage_dir")
-def test_update_workspace_not_found(mock_get_workspace_storage_dir, tmp_path):
-    mock_get_workspace_storage_dir.return_value = tmp_path
+def test_update_workspace_not_found():
     response = client.put("/workspaces/invalid-id", json={
         "name": "New Name",
         "description": "New Description"
     })
     assert response.status_code == 404
 
-@patch("app.api.routes.workspaces.get_workspace_storage_dir")
-def test_delete_workspace_success(mock_get_workspace_storage_dir, tmp_path):
-    mock_get_workspace_storage_dir.return_value = tmp_path
-    
+def test_delete_workspace_success(mock_storage_env):
     # Create first
     create_resp = client.post("/workspaces", json={
         "name": "To Be Deleted",
@@ -174,7 +156,7 @@ def test_delete_workspace_success(mock_get_workspace_storage_dir, tmp_path):
     ws_id = create_resp.json()["id"]
     
     # Ensure it exists
-    yaml_files = list(tmp_path.glob("*.yaml"))
+    yaml_files = list(mock_storage_env.glob("*.yaml"))
     assert len(yaml_files) == 1
     
     # Now delete
@@ -183,16 +165,13 @@ def test_delete_workspace_success(mock_get_workspace_storage_dir, tmp_path):
     assert delete_resp.json()["status"] == "deleted"
     
     # Verify file is gone
-    yaml_files = list(tmp_path.glob("*.yaml"))
+    yaml_files = list(mock_storage_env.glob("*.yaml"))
     assert len(yaml_files) == 0
     
     # Verify no longer discoverable
     list_response = client.get("/workspaces")
     assert len(list_response.json()) == 0
 
-@patch("app.api.routes.workspaces.get_workspace_storage_dir")
-def test_delete_workspace_not_found(mock_get_workspace_storage_dir, tmp_path):
-    mock_get_workspace_storage_dir.return_value = tmp_path
+def test_delete_workspace_not_found():
     response = client.delete("/workspaces/invalid-id")
     assert response.status_code == 404
-

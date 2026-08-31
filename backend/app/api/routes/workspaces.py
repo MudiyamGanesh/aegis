@@ -13,6 +13,7 @@ from app.storage.yaml_saver import save_workspace
 from app.core.dependencies import get_orchestrator
 from app.domain.workspace import Workspace
 from app.storage.paths import get_workspace_storage_dir, get_backend_root_dir
+from app.storage.discovery import discover_workspaces
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 
@@ -20,23 +21,7 @@ router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 # In a real app this would use Redis/PubSub, but this is FVS
 active_connections: Dict[str, List[WebSocket]] = {}
 
-def discover_workspaces() -> List[Tuple[Path, Workspace]]:
-    """Scans the workspace storage directory for valid YAML workspace definitions."""
-    base_dir = get_workspace_storage_dir()
-    workspaces = []
-    
-    if not base_dir.exists():
-        return workspaces
-        
-    for yaml_file in base_dir.glob("*.yaml"):
-        try:
-            ws = load_workspace(yaml_file)
-            workspaces.append((yaml_file, ws))
-        except Exception:
-            # Safely ignore invalid yaml files
-            pass
-            
-    return workspaces
+
 
 @router.get("")
 @router.get("/")
