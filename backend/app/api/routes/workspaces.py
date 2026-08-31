@@ -2,10 +2,14 @@ import asyncio
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException
 from fastapi.responses import JSONResponse
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Tuple
+from pydantic import BaseModel, Field
 import json
+import re
+import uuid
 
 from app.storage.yaml_loader import load_workspace
+from app.storage.yaml_saver import save_workspace
 from app.core.dependencies import get_orchestrator
 from app.domain.workspace import Workspace
 
@@ -15,33 +19,200 @@ router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 # In a real app this would use Redis/PubSub, but this is FVS
 active_connections: Dict[str, List[WebSocket]] = {}
 
-def get_demo_workspace_path() -> Path:
-    # Look for demo_workspace.yaml in backend root
-    base_dir = Path(__file__).parent.parent.parent.parent
-    path = base_dir / "demo_workspace.yaml"
-    if not path.exists():
-        raise HTTPException(status_code=404, detail="Demo workspace not found")
-    return path
+def get_base_dir() -> Path:
+    return Path(__file__).parent.parent.parent.parent
+
+def discover_workspaces() -> List[Tuple[Path, Workspace]]:
+    """Scans the base directory for valid YAML workspace definitions."""
+    base_dir = get_base_dir()
+    workspaces = []
+    
+    if not base_dir.exists():
+        return workspaces
+        
+    for yaml_file in base_dir.glob("*.yaml"):
+        try:
+            ws = load_workspace(yaml_file)
+            workspaces.append((yaml_file, ws))
+        except Exception:
+            # Safely ignore invalid yaml files
+            pass
+            
+    return workspaces
+
+@router.get("")
+@router.get("/")
+async def list_workspaces():
+    discovered = discover_workspaces()
+    result = []
+    for _, ws in discovered:
+        result.append({
+            "id": str(ws.id),
+            "name": ws.name,
+            "description": ws.metadata.get("description", ""),
+            "resourceCount": len(ws.resources)
+        })
+    return result
+
+class CreateWorkspaceRequest(BaseModel):
+    name: str = Field(..., min_length=1)
+    description: str = ""
+
+@router.post("")
+@router.post("/")
+async def create_workspace(req: CreateWorkspaceRequest):
+    # Validate name is not empty or just whitespace
+    name = req.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Workspace name cannot be empty")
+        
+    # Generate unique ID
+    ws_id = uuid.uuid4()
+    
+    # Generate safe filename
+    safe_name = re.sub(r'[^a-zA-Z0-9_\-]', '_', name.lower())
+    # Add short hash to prevent collision
+    file_suffix = str(ws_id).split('-')[0]
+    filename = f"{safe_name}_{file_suffix}.yaml"
+    
+    filepath = get_base_dir() / filename
+    
+    # Create domain object
+    workspace = Workspace(
+        id=ws_id,
+        name=name,
+        metadata={"description": req.description.strip()} if req.description else {},
+        resources=[],
+        dependencies=[],
+        config={}
+    )
+    
+    # Save to yaml
+    try:
+        save_workspace(workspace, filepath)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+        
+    # Return lightweight summary
+    return {
+        "id": str(workspace.id),
+        "name": workspace.name,
+        "description": workspace.metadata.get("description", ""),
+        "resourceCount": 0
+    }
+
+class EditWorkspaceRequest(BaseModel):
+    name: str = Field(..., min_length=1)
+    description: str = ""
+
+@router.put("/{workspace_id}")
+async def update_workspace(workspace_id: str, req: EditWorkspaceRequest):
+    name = req.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Workspace name cannot be empty")
+        
+    discovered = discover_workspaces()
+    
+    target_ws = None
+    target_path = None
+    
+    for path, ws in discovered:
+        if str(ws.id) == workspace_id:
+            target_ws = ws
+            target_path = path
+            break
+            
+    # Backward compatibility for FVS hardcoded ID
+    if not target_ws and workspace_id == "demo":
+        demo_path = get_base_dir() / "demo_workspace.yaml"
+        if demo_path.exists():
+            target_ws = load_workspace(demo_path)
+            target_path = demo_path
+            
+    if not target_ws or not target_path:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+        
+    # Update properties
+    target_ws.name = name
+    if req.description:
+        target_ws.metadata["description"] = req.description.strip()
+    elif "description" in target_ws.metadata:
+        del target_ws.metadata["description"]
+        
+    # Save back to the exact same file
+    try:
+        save_workspace(target_ws, target_path)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+        
+    return {
+        "id": str(target_ws.id),
+        "name": target_ws.name,
+        "description": target_ws.metadata.get("description", ""),
+        "resourceCount": len(target_ws.resources)
+    }
+
+
+@router.delete("/{workspace_id}")
+async def delete_workspace(workspace_id: str):
+    discovered = discover_workspaces()
+    
+    target_path = None
+    for path, ws in discovered:
+        if str(ws.id) == workspace_id:
+            target_path = path
+            break
+            
+    # Backward compatibility for FVS hardcoded ID
+    if not target_path and workspace_id == "demo":
+        demo_path = get_base_dir() / "demo_workspace.yaml"
+        if demo_path.exists():
+            target_path = demo_path
+            
+    if not target_path:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+        
+    try:
+        target_path.unlink(missing_ok=True)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to delete workspace: {str(e)}")
+        
+    return {"status": "deleted"}
+
 
 @router.get("/{workspace_id}")
 async def get_workspace(workspace_id: str):
-    if workspace_id != "demo":
-        raise HTTPException(status_code=404, detail="Only 'demo' workspace is supported in FVS")
-    
-    path = get_demo_workspace_path()
-    workspace = load_workspace(path)
-    
-    # Return as dict, handling UUIDs and Enums
-    # A simple json.loads(workspace.model_dump_json()) works cleanly
-    return json.loads(workspace.model_dump_json())
+    discovered = discover_workspaces()
+    for _, ws in discovered:
+        if str(ws.id) == workspace_id:
+            return json.loads(ws.model_dump_json())
+            
+    # Backward compatibility for FVS hardcoded ID
+    if workspace_id == "demo":
+        path = get_base_dir() / "demo_workspace.yaml"
+        if path.exists():
+            ws = load_workspace(path)
+            return json.loads(ws.model_dump_json())
+
+    raise HTTPException(status_code=404, detail="Workspace not found")
 
 @router.post("/{workspace_id}/execute")
 async def execute_workspace(workspace_id: str):
-    if workspace_id != "demo":
-        raise HTTPException(status_code=404, detail="Only 'demo' workspace is supported in FVS")
-        
-    path = get_demo_workspace_path()
-    workspace = load_workspace(path)
+    workspace = None
+    discovered = discover_workspaces()
+    for _, ws in discovered:
+        if str(ws.id) == workspace_id:
+            workspace = ws
+            break
+            
+    # Backward compatibility for FVS hardcoded ID
+    if not workspace and workspace_id == "demo":
+        path = get_base_dir() / "demo_workspace.yaml"
+        if path.exists():
+            workspace = load_workspace(path)
+            
+    if not workspace:
+        raise HTTPException(status_code=404, detail="Workspace not found")
     
     # Define an event callback that broadcasts to websockets
     async def broadcast_event(event_data: dict):

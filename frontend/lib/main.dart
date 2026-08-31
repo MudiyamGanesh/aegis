@@ -3,8 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'core/theme.dart';
-import 'ui/splash/splash_screen.dart';
-import 'ui/demo/demo_screen.dart';
+import 'ui/workspace/workspace_home_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -13,16 +12,18 @@ void main() async {
   await windowManager.ensureInitialized();
   
   WindowOptions windowOptions = const WindowOptions(
-    size: Size(800, 600),
-    minimumSize: Size(800, 600),
+    size: Size(450, 700),
+    minimumSize: Size(400, 600),
     center: true,
     backgroundColor: Colors.transparent,
     skipTaskbar: false,
+    alwaysOnTop: true,
     titleBarStyle: TitleBarStyle.normal,
     title: 'Aegis',
   );
   
   await windowManager.waitUntilReadyToShow(windowOptions, () async {
+    await windowManager.setResizable(false);
     await windowManager.show();
     await windowManager.focus();
   });
@@ -43,7 +44,7 @@ class AegisApp extends StatelessWidget {
       title: 'Aegis',
       debugShowCheckedModeBanner: false,
       theme: AegisTheme.darkTheme,
-      home: const DemoScreen(),
+      home: const WorkspaceHomeScreen(),
     );
   }
 }

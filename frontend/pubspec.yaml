@@ -38,6 +38,7 @@ dependencies:
   window_manager: ^0.5.2
   http: ^1.2.0
   web_socket_channel: ^2.4.1
+  google_fonts: ^8.2.1
 
 dev_dependencies:
   flutter_test:
