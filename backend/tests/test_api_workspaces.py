@@ -175,3 +175,55 @@ def test_delete_workspace_success(mock_storage_env):
 def test_delete_workspace_not_found():
     response = client.delete("/workspaces/invalid-id")
     assert response.status_code == 404
+
+def test_update_preserves_filename(mock_storage_env):
+    # 1. Create a workspace
+    create_resp = client.post("/workspaces", json={"name": "Original Name"})
+    ws_id = create_resp.json()["id"]
+    
+    # 2. Get the filename
+    yaml_files = list(mock_storage_env.glob("*.yaml"))
+    assert len(yaml_files) == 1
+    original_filename = yaml_files[0].name
+    
+    # 3. Rename the workspace
+    update_resp = client.put(f"/workspaces/{ws_id}", json={"name": "Renamed Workspace"})
+    assert update_resp.status_code == 200
+    
+    # 4. Verify no new file was created and filename is identical
+    new_yaml_files = list(mock_storage_env.glob("*.yaml"))
+    assert len(new_yaml_files) == 1
+    assert new_yaml_files[0].name == original_filename
+
+def test_update_duplicate_name(mock_storage_env):
+    # 1. Create two workspaces with the same name
+    client.post("/workspaces", json={"name": "Duplicate"})
+    create_resp2 = client.post("/workspaces", json={"name": "Duplicate"})
+    ws_id2 = create_resp2.json()["id"]
+    
+    # 2. Update the second one
+    client.put(f"/workspaces/{ws_id2}", json={"name": "Changed Name"})
+    
+    # 3. Verify they are distinguished
+    list_response = client.get("/workspaces")
+    workspaces = list_response.json()
+    assert len(workspaces) == 2
+    
+    names = set(ws["name"] for ws in workspaces)
+    assert names == {"Duplicate", "Changed Name"}
+
+def test_delete_duplicate_name(mock_storage_env):
+    # 1. Create two workspaces with the same name
+    create_resp1 = client.post("/workspaces", json={"name": "Twin"})
+    ws_id1 = create_resp1.json()["id"]
+    client.post("/workspaces", json={"name": "Twin"})
+    
+    # 2. Delete the first one
+    client.delete(f"/workspaces/{ws_id1}")
+    
+    # 3. Verify only one remains, and it's the second one
+    list_response = client.get("/workspaces")
+    workspaces = list_response.json()
+    assert len(workspaces) == 1
+    assert workspaces[0]["name"] == "Twin"
+    assert workspaces[0]["id"] != ws_id1

@@ -1,9 +1,9 @@
 import logging
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Tuple, Optional
 
 from app.domain.workspace import Workspace
-from app.storage.paths import get_workspace_storage_dir
+from app.storage.paths import get_workspace_storage_dir, get_backend_root_dir
 from app.storage.yaml_loader import load_workspace, YAMLLoadError
 
 logger = logging.getLogger(__name__)
@@ -39,3 +39,25 @@ def discover_workspaces() -> List[Tuple[Path, Workspace]]:
     workspaces.sort(key=lambda item: (item[1].name.lower(), item[0].name.lower()))
     
     return workspaces
+
+def get_workspace_by_id(workspace_id: str) -> Optional[Tuple[Path, Workspace]]:
+    """
+    Locates a workspace and its source YAML file using the Workspace UUID.
+    Returns (Path, Workspace) if found, else None.
+    """
+    discovered = discover_workspaces()
+    for path, ws in discovered:
+        if str(ws.id) == workspace_id:
+            return path, ws
+            
+    # Backward compatibility for FVS hardcoded ID
+    if workspace_id == "demo":
+        demo_path = get_backend_root_dir() / "demo_workspace.yaml"
+        if demo_path.exists():
+            try:
+                ws = load_workspace(demo_path)
+                return demo_path, ws
+            except Exception as e:
+                logger.warning(f"Failed to load demo workspace: {e}")
+                
+    return None

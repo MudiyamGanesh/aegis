@@ -109,3 +109,54 @@ def test_deterministic_ordering_fallback(mock_storage_env):
     assert workspaces[0][1].name == "Duplicate Name"
     assert workspaces[0][0].name == "a_file.yaml"
     assert workspaces[1][0].name == "z_file.yaml"
+
+def test_get_workspace_by_id_success(mock_storage_env):
+    ws_id = str(uuid.uuid4())
+    create_valid_workspace(mock_storage_env, "find_me.yaml", "Find Me", ws_id)
+    
+    # Should ignore this one
+    create_valid_workspace(mock_storage_env, "other.yaml", "Other")
+    
+    from app.storage.discovery import get_workspace_by_id
+    result = get_workspace_by_id(ws_id)
+    assert result is not None
+    path, ws = result
+    assert ws.name == "Find Me"
+    assert path.name == "find_me.yaml"
+
+def test_get_workspace_by_id_not_found(mock_storage_env):
+    create_valid_workspace(mock_storage_env, "other.yaml", "Other")
+    
+    from app.storage.discovery import get_workspace_by_id
+    result = get_workspace_by_id(str(uuid.uuid4()))
+    assert result is None
+
+def test_get_workspace_by_id_demo(mock_storage_env, monkeypatch):
+    # Need to mock get_backend_root_dir for this test since it looks in the real repo
+    from app.storage.paths import get_backend_root_dir
+    import shutil
+    
+    # Create a fake demo_workspace.yaml in a fake backend root
+    fake_backend = mock_storage_env / "fake_backend"
+    fake_backend.mkdir()
+    
+    # Patch get_backend_root_dir
+    monkeypatch.setattr("app.storage.discovery.get_backend_root_dir", lambda: fake_backend)
+    
+    demo_content = {
+        "id": str(uuid.uuid4()),
+        "name": "Demo Workspace",
+        "metadata": {},
+        "resources": [],
+        "dependencies": [],
+        "config": {}
+    }
+    with open(fake_backend / "demo_workspace.yaml", "w") as f:
+        yaml.safe_dump(demo_content, f)
+        
+    from app.storage.discovery import get_workspace_by_id
+    result = get_workspace_by_id("demo")
+    assert result is not None
+    path, ws = result
+    assert ws.name == "Demo Workspace"
+    assert path.name == "demo_workspace.yaml"
