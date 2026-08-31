@@ -227,3 +227,46 @@ def test_delete_duplicate_name(mock_storage_env):
     assert len(workspaces) == 1
     assert workspaces[0]["name"] == "Twin"
     assert workspaces[0]["id"] != ws_id1
+
+def test_full_persistence_lifecycle(mock_storage_env):
+    """
+    End-to-End test verifying the entire workspace lifecycle across
+    simulated backend restarts (cache misses).
+    """
+    # 1. Start with empty storage
+    assert len(client.get("/workspaces").json()) == 0
+    
+    # 2. Create a workspace
+    create_resp = client.post("/workspaces", json={
+        "name": "Lifecycle Test",
+        "description": "Initial setup"
+    })
+    assert create_resp.status_code == 200
+    ws_id = create_resp.json()["id"]
+    
+    # 3. Rediscover it from storage
+    list_resp = client.get("/workspaces")
+    workspaces = list_resp.json()
+    assert len(workspaces) == 1
+    assert workspaces[0]["name"] == "Lifecycle Test"
+    assert workspaces[0]["id"] == ws_id
+    
+    # 4. Update it
+    update_resp = client.put(f"/workspaces/{ws_id}", json={
+        "name": "Lifecycle Updated",
+        "description": "Updated setup"
+    })
+    assert update_resp.status_code == 200
+    
+    # 5. Rediscover the updated version
+    list_resp2 = client.get("/workspaces")
+    workspaces2 = list_resp2.json()
+    assert len(workspaces2) == 1
+    assert workspaces2[0]["name"] == "Lifecycle Updated"
+    
+    # 6. Delete it
+    delete_resp = client.delete(f"/workspaces/{ws_id}")
+    assert delete_resp.status_code == 200
+    
+    # 7. Confirm storage is empty again
+    assert len(client.get("/workspaces").json()) == 0
