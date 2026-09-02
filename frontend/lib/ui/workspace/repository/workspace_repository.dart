@@ -21,6 +21,21 @@ class WorkspaceRepository {
     }
   }
 
+  Future<Workspace> getWorkspace(String id) async {
+    try {
+      final response = await http.get(Uri.parse('$_baseUrl/workspaces/$id'));
+      
+      if (response.statusCode == 200) {
+        final Map<String, dynamic> data = json.decode(response.body);
+        return Workspace.fromJson(data);
+      } else {
+        throw Exception('Failed to load workspace. Status code: ${response.statusCode}');
+      }
+    } catch (e) {
+      throw Exception('Failed to connect to backend: $e');
+    }
+  }
+
   Future<Workspace> createWorkspace(String name, String description) async {
     try {
       final response = await http.post(

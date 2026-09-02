@@ -5,6 +5,7 @@ import 'package:window_manager/window_manager.dart';
 import '../../core/theme.dart';
 import 'models/workspace_models.dart';
 import 'repository/workspace_repository.dart';
+import 'workspace_details_screen.dart';
 
 class WorkspaceHomeScreen extends StatefulWidget {
   const WorkspaceHomeScreen({super.key});
@@ -198,6 +199,24 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
 
   void _handleLaunch(Workspace workspace) {
     _showSnackbar('Launch action for ${workspace.name}: Coming in later steps');
+  }
+
+  Future<void> _handleOpenWorkspace(Workspace workspace) async {
+    await windowManager.setAlwaysOnTop(false);
+    await windowManager.setResizable(true);
+    await windowManager.maximize();
+    
+    if (!mounted) return;
+    
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => WorkspaceDetailsScreen(workspaceId: workspace.id),
+      ),
+    );
+    
+    await windowManager.unmaximize();
+    await windowManager.setResizable(false);
+    await windowManager.setAlwaysOnTop(true);
   }
 
   Future<void> _handleEdit(Workspace workspace) async {
@@ -605,11 +624,13 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
   }
 
   Widget _buildWorkspaceRow(Workspace workspace) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
+    return InkWell(
+      onTap: () => _handleOpenWorkspace(workspace),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -697,6 +718,7 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
           ),
         ],
       ),
+    ),
     );
   }
 }
