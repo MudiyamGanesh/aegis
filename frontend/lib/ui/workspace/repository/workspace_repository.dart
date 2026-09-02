@@ -93,4 +93,52 @@ class WorkspaceRepository {
       throw Exception('Failed to connect to backend: $e');
     }
   }
+
+  Future<Resource> addResource(String workspaceId, String name, String resourceType, String providerType, String desiredState) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$_baseUrl/workspaces/$workspaceId/resources'),
+        headers: {'Content-Type': 'application/json'},
+        body: json.encode({
+          'name': name,
+          'resource_type': resourceType,
+          'provider_type': providerType,
+          'desired_state': desiredState,
+        }),
+      );
+      
+      if (response.statusCode == 200) {
+        final Map<String, dynamic> data = json.decode(response.body);
+        return Resource.fromJson(data);
+      } else {
+        throw Exception('Failed to add resource. Status code: ${response.statusCode}');
+      }
+    } catch (e) {
+      throw Exception('Failed to connect to backend: $e');
+    }
+  }
+
+  Future<Resource> updateResource(String workspaceId, String resourceId, String name, String resourceType, String providerType, String desiredState) async {
+    try {
+      final response = await http.put(
+        Uri.parse('$_baseUrl/workspaces/$workspaceId/resources/$resourceId'),
+        headers: {'Content-Type': 'application/json'},
+        body: json.encode({
+          'name': name,
+          'resource_type': resourceType,
+          'provider_type': providerType,
+          'desired_state': desiredState,
+        }),
+      );
+      
+      if (response.statusCode == 200) {
+        final Map<String, dynamic> data = json.decode(response.body);
+        return Resource.fromJson(data);
+      } else {
+        throw Exception('Failed to update resource. Status code: ${response.statusCode}');
+      }
+    } catch (e) {
+      throw Exception('Failed to connect to backend: $e');
+    }
+  }
 }

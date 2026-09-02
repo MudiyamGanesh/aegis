@@ -270,3 +270,118 @@ def test_full_persistence_lifecycle(mock_storage_env):
     
     # 7. Confirm storage is empty again
     assert len(client.get("/workspaces").json()) == 0
+
+def test_add_resource_success(mock_storage_env):
+    # 1. Create a workspace
+    create_resp = client.post("/workspaces", json={"name": "Resource Test"})
+    ws_id = create_resp.json()["id"]
+    
+    # 2. Add a resource
+    resource_data = {
+        "name": "My App",
+        "resource_type": "application",
+        "provider_type": "generic_application",
+        "desired_state": "running"
+    }
+    resp = client.post(f"/workspaces/{ws_id}/resources", json=resource_data)
+    assert resp.status_code == 200
+    added_resource = resp.json()
+    assert added_resource["name"] == "My App"
+    assert added_resource["resource_type"] == "application"
+    assert added_resource["desired_state"] == "running"
+    
+    # 3. Verify it persists
+    get_resp = client.get(f"/workspaces/{ws_id}")
+    fetched_ws = get_resp.json()
+    assert len(fetched_ws["resources"]) == 1
+    assert fetched_ws["resources"][0]["name"] == "My App"
+
+def test_add_resource_invalid_state(mock_storage_env):
+    create_resp = client.post("/workspaces", json={"name": "Resource Test"})
+    ws_id = create_resp.json()["id"]
+    
+    resp = client.post(f"/workspaces/{ws_id}/resources", json={
+        "name": "My App",
+        "resource_type": "application",
+        "provider_type": "generic_application",
+        "desired_state": "invalid_state"
+    })
+    assert resp.status_code == 400
+
+def test_add_resource_invalid_workspace():
+    resp = client.post("/workspaces/invalid-id/resources", json={
+        "name": "My App",
+        "resource_type": "application",
+        "provider_type": "generic_application",
+        "desired_state": "running"
+    })
+    assert resp.status_code == 404
+
+def test_update_resource_success(mock_storage_env):
+    # 1. Create a workspace
+    create_resp = client.post("/workspaces", json={"name": "Resource Edit Test"})
+    ws_id = create_resp.json()["id"]
+    
+    # 2. Add a resource
+    resource_data = {
+        "name": "My App",
+        "resource_type": "application",
+        "provider_type": "generic_application",
+        "desired_state": "running"
+    }
+    resp = client.post(f"/workspaces/{ws_id}/resources", json=resource_data)
+    assert resp.status_code == 200
+    resource_id = resp.json()["id"]
+    
+    # 3. Update the resource
+    update_data = {
+        "name": "My Updated App",
+        "resource_type": "application",
+        "provider_type": "generic_application",
+        "desired_state": "stopped"
+    }
+    update_resp = client.put(f"/workspaces/{ws_id}/resources/{resource_id}", json=update_data)
+    assert update_resp.status_code == 200
+    updated_resource = update_resp.json()
+    assert updated_resource["id"] == resource_id  # ID should be unchanged
+    assert updated_resource["name"] == "My Updated App"
+    assert updated_resource["desired_state"] == "stopped"
+    
+    # 4. Verify it persists
+    get_resp = client.get(f"/workspaces/{ws_id}")
+    fetched_ws = get_resp.json()
+    assert len(fetched_ws["resources"]) == 1
+    assert fetched_ws["resources"][0]["id"] == resource_id
+    assert fetched_ws["resources"][0]["name"] == "My Updated App"
+
+def test_update_resource_invalid_state(mock_storage_env):
+    create_resp = client.post("/workspaces", json={"name": "Resource Edit Test 2"})
+    ws_id = create_resp.json()["id"]
+    
+    resp = client.post(f"/workspaces/{ws_id}/resources", json={
+        "name": "My App",
+        "resource_type": "application",
+        "provider_type": "generic_application",
+        "desired_state": "running"
+    })
+    resource_id = resp.json()["id"]
+    
+    update_resp = client.put(f"/workspaces/{ws_id}/resources/{resource_id}", json={
+        "name": "My App",
+        "resource_type": "application",
+        "provider_type": "generic_application",
+        "desired_state": "invalid_state"
+    })
+    assert update_resp.status_code == 400
+
+def test_update_resource_not_found(mock_storage_env):
+    create_resp = client.post("/workspaces", json={"name": "Resource Edit Test 3"})
+    ws_id = create_resp.json()["id"]
+    
+    update_resp = client.put(f"/workspaces/{ws_id}/resources/invalid-res-id", json={
+        "name": "My App",
+        "resource_type": "application",
+        "provider_type": "generic_application",
+        "desired_state": "running"
+    })
+    assert update_resp.status_code == 404

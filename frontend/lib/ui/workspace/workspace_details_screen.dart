@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import '../../core/theme.dart';
 import 'models/workspace_models.dart';
 import 'repository/workspace_repository.dart';
+import 'resource_builder_screen.dart';
 
 class WorkspaceDetailsScreen extends StatefulWidget {
   final String workspaceId;
@@ -49,33 +49,15 @@ class _WorkspaceDetailsScreenState extends State<WorkspaceDetailsScreen> {
     }
   }
 
-  void _handleAddResource() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: AegisTheme.surface,
-        title: Text(
-          'Add Resource',
-          style: GoogleFonts.lexend(
-            color: AegisTheme.textPrimary,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        content: const Text(
-          'Resource Builder will be implemented in the next phase.',
-          style: TextStyle(color: AegisTheme.textSecondary),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            style: TextButton.styleFrom(
-              foregroundColor: AegisTheme.aegisBlue,
-            ),
-            child: const Text('OK', style: TextStyle(fontWeight: FontWeight.bold)),
-          ),
-        ],
+  Future<void> _handleAddResource() async {
+    final result = await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => ResourceBuilderScreen(workspaceId: widget.workspaceId),
       ),
     );
+    if (result == true) {
+      _loadWorkspace();
+    }
   }
 
   @override
@@ -318,6 +300,23 @@ class _WorkspaceDetailsScreenState extends State<WorkspaceDetailsScreen> {
                           ),
                         ],
                       ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.edit, color: AegisTheme.textSecondary, size: 20),
+                      onPressed: () async {
+                        final result = await Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (context) => ResourceBuilderScreen(
+                              workspaceId: widget.workspaceId,
+                              resource: resource,
+                            ),
+                          ),
+                        );
+                        if (result == true) {
+                          _loadWorkspace();
+                        }
+                      },
+                      splashRadius: 24,
                     ),
                   ],
                 ),

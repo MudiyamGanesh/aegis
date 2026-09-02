@@ -60,9 +60,6 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
     bool isCreating = false;
     String? errorText;
 
-    await windowManager.setAlwaysOnTop(false);
-    await windowManager.setResizable(true);
-    await windowManager.maximize();
     if (!mounted) return;
 
     await showDialog(
@@ -151,15 +148,14 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
                               isCreating = true;
                               errorText = null;
                             });
-                            
-                            try {
-                              await _repository.createWorkspace(
-                                nameController.text.trim(),
-                                descriptionController.text.trim(),
-                              );
-                              if (context.mounted) {
-                                Navigator.of(context).pop(true);
-                              }
+                                                        try {
+                                final newWorkspace = await _repository.createWorkspace(
+                                  nameController.text.trim(),
+                                  descriptionController.text.trim(),
+                                );
+                                if (context.mounted) {
+                                  Navigator.of(context).pop(newWorkspace);
+                                }
                             } catch (e) {
                               setDialogState(() {
                                 isCreating = false;
@@ -187,12 +183,10 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
           },
         );
       },
-    ).then((created) async {
-      await windowManager.unmaximize();
-      await windowManager.setResizable(false);
-      await windowManager.setAlwaysOnTop(true);
-      if (created == true) {
-        _loadWorkspaces();
+    ).then((result) async {
+      if (result is Workspace) {
+        if (!mounted) return;
+        _handleOpenWorkspace(result);
       }
     });
   }
@@ -217,6 +211,10 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
     await windowManager.unmaximize();
     await windowManager.setResizable(false);
     await windowManager.setAlwaysOnTop(true);
+    
+    if (mounted) {
+      _loadWorkspaces();
+    }
   }
 
   Future<void> _handleEdit(Workspace workspace) async {
@@ -226,9 +224,6 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
     bool isSaving = false;
     String? errorText;
 
-    await windowManager.setAlwaysOnTop(false);
-    await windowManager.setResizable(true);
-    await windowManager.maximize();
     if (!mounted) return;
 
     await showDialog(
@@ -317,16 +312,15 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
                               isSaving = true;
                               errorText = null;
                             });
-                            
-                            try {
-                              await _repository.updateWorkspace(
-                                workspace.id,
-                                nameController.text.trim(),
-                                descriptionController.text.trim(),
-                              );
-                              if (context.mounted) {
-                                Navigator.of(context).pop(true);
-                              }
+                                                        try {
+                                final updatedWorkspace = await _repository.updateWorkspace(
+                                  workspace.id,
+                                  nameController.text.trim(),
+                                  descriptionController.text.trim(),
+                                );
+                                if (context.mounted) {
+                                  Navigator.of(context).pop(updatedWorkspace);
+                                }
                             } catch (e) {
                               setDialogState(() {
                                 isSaving = false;
@@ -354,12 +348,11 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
           },
         );
       },
-    ).then((saved) async {
-      await windowManager.unmaximize();
-      await windowManager.setResizable(false);
-      await windowManager.setAlwaysOnTop(true);
-      if (saved == true) {
-        _loadWorkspaces();
+    ).then((result) async {
+      if (result is Workspace) {
+        if (mounted) {
+          _loadWorkspaces();
+        }
       }
     });
   }

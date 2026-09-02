@@ -12,6 +12,8 @@ from app.storage.yaml_loader import load_workspace
 from app.storage.yaml_saver import save_workspace
 from app.core.dependencies import get_orchestrator
 from app.domain.workspace import Workspace
+from app.domain.resource import Resource
+from app.domain.state import DesiredState
 from app.storage.paths import get_workspace_storage_dir
 from app.storage.discovery import discover_workspaces, get_workspace_by_id
 
@@ -145,6 +147,85 @@ async def get_workspace(workspace_id: str):
         
     _, ws = lookup_result
     return json.loads(ws.model_dump_json())
+
+class CreateResourceRequest(BaseModel):
+    name: str = Field(..., min_length=1)
+    resource_type: str = Field(..., min_length=1)
+    provider_type: str = Field(..., min_length=1)
+    desired_state: str = Field(..., min_length=1)
+
+@router.post("/{workspace_id}/resources")
+async def add_resource(workspace_id: str, req: CreateResourceRequest):
+    lookup_result = get_workspace_by_id(workspace_id)
+    if not lookup_result:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+        
+    target_path, target_ws = lookup_result
+    
+    try:
+        desired_state_enum = DesiredState(req.desired_state.strip())
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"Invalid desired state: {req.desired_state}")
+    
+    try:
+        new_resource = Resource(
+            id=uuid.uuid4(),
+            name=req.name.strip(),
+            resource_type=req.resource_type.strip(),
+            provider_type=req.provider_type.strip(),
+            desired_state=desired_state_enum
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+        
+    target_ws.resources.append(new_resource)
+    
+    try:
+        save_workspace(target_ws, target_path)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+        
+    return json.loads(new_resource.model_dump_json())
+
+@router.put("/{workspace_id}/resources/{resource_id}")
+async def update_resource(workspace_id: str, resource_id: str, req: CreateResourceRequest):
+    lookup_result = get_workspace_by_id(workspace_id)
+    if not lookup_result:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+        
+    target_path, target_ws = lookup_result
+    
+    # Locate existing resource
+    target_resource = None
+    for res in target_ws.resources:
+        if str(res.id) == resource_id:
+            target_resource = res
+            break
+            
+    if not target_resource:
+        raise HTTPException(status_code=404, detail="Resource not found")
+        
+    try:
+        desired_state_enum = DesiredState(req.desired_state.strip())
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"Invalid desired state: {req.desired_state}")
+        
+    # Validation is partly handled by Pydantic Resource but we'll apply it directly
+    try:
+        # Update in place to preserve UUID and other potential fields
+        target_resource.name = req.name.strip()
+        target_resource.resource_type = req.resource_type.strip()
+        target_resource.provider_type = req.provider_type.strip()
+        target_resource.desired_state = desired_state_enum
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+        
+    try:
+        save_workspace(target_ws, target_path)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+        
+    return json.loads(target_resource.model_dump_json())
 
 @router.post("/{workspace_id}/execute")
 async def execute_workspace(workspace_id: str):
