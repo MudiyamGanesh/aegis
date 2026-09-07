@@ -5,6 +5,7 @@ import 'package:window_manager/window_manager.dart';
 import '../../core/theme.dart';
 import 'models/workspace_models.dart';
 import 'repository/workspace_repository.dart';
+import 'workspace_details_screen.dart';
 
 class WorkspaceHomeScreen extends StatefulWidget {
   const WorkspaceHomeScreen({super.key});
@@ -59,9 +60,6 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
     bool isCreating = false;
     String? errorText;
 
-    await windowManager.setAlwaysOnTop(false);
-    await windowManager.setResizable(true);
-    await windowManager.maximize();
     if (!mounted) return;
 
     await showDialog(
@@ -150,15 +148,14 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
                               isCreating = true;
                               errorText = null;
                             });
-                            
-                            try {
-                              await _repository.createWorkspace(
-                                nameController.text.trim(),
-                                descriptionController.text.trim(),
-                              );
-                              if (context.mounted) {
-                                Navigator.of(context).pop(true);
-                              }
+                                                        try {
+                                final newWorkspace = await _repository.createWorkspace(
+                                  nameController.text.trim(),
+                                  descriptionController.text.trim(),
+                                );
+                                if (context.mounted) {
+                                  Navigator.of(context).pop(newWorkspace);
+                                }
                             } catch (e) {
                               setDialogState(() {
                                 isCreating = false;
@@ -186,18 +183,38 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
           },
         );
       },
-    ).then((created) async {
-      await windowManager.unmaximize();
-      await windowManager.setResizable(false);
-      await windowManager.setAlwaysOnTop(true);
-      if (created == true) {
-        _loadWorkspaces();
+    ).then((result) async {
+      if (result is Workspace) {
+        if (!mounted) return;
+        _handleOpenWorkspace(result);
       }
     });
   }
 
   void _handleLaunch(Workspace workspace) {
     _showSnackbar('Launch action for ${workspace.name}: Coming in later steps');
+  }
+
+  Future<void> _handleOpenWorkspace(Workspace workspace) async {
+    await windowManager.setAlwaysOnTop(false);
+    await windowManager.setResizable(true);
+    await windowManager.maximize();
+    
+    if (!mounted) return;
+    
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => WorkspaceDetailsScreen(workspaceId: workspace.id),
+      ),
+    );
+    
+    await windowManager.unmaximize();
+    await windowManager.setResizable(false);
+    await windowManager.setAlwaysOnTop(true);
+    
+    if (mounted) {
+      _loadWorkspaces();
+    }
   }
 
   Future<void> _handleEdit(Workspace workspace) async {
@@ -207,9 +224,6 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
     bool isSaving = false;
     String? errorText;
 
-    await windowManager.setAlwaysOnTop(false);
-    await windowManager.setResizable(true);
-    await windowManager.maximize();
     if (!mounted) return;
 
     await showDialog(
@@ -298,16 +312,15 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
                               isSaving = true;
                               errorText = null;
                             });
-                            
-                            try {
-                              await _repository.updateWorkspace(
-                                workspace.id,
-                                nameController.text.trim(),
-                                descriptionController.text.trim(),
-                              );
-                              if (context.mounted) {
-                                Navigator.of(context).pop(true);
-                              }
+                                                        try {
+                                final updatedWorkspace = await _repository.updateWorkspace(
+                                  workspace.id,
+                                  nameController.text.trim(),
+                                  descriptionController.text.trim(),
+                                );
+                                if (context.mounted) {
+                                  Navigator.of(context).pop(updatedWorkspace);
+                                }
                             } catch (e) {
                               setDialogState(() {
                                 isSaving = false;
@@ -335,12 +348,11 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
           },
         );
       },
-    ).then((saved) async {
-      await windowManager.unmaximize();
-      await windowManager.setResizable(false);
-      await windowManager.setAlwaysOnTop(true);
-      if (saved == true) {
-        _loadWorkspaces();
+    ).then((result) async {
+      if (result is Workspace) {
+        if (mounted) {
+          _loadWorkspaces();
+        }
       }
     });
   }
@@ -605,11 +617,13 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
   }
 
   Widget _buildWorkspaceRow(Workspace workspace) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
+    return InkWell(
+      onTap: () => _handleOpenWorkspace(workspace),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -697,6 +711,7 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
           ),
         ],
       ),
+    ),
     );
   }
 }
