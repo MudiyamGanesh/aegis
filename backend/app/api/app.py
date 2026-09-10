@@ -16,5 +16,7 @@ def create_app() -> FastAPI:
     # Register routers
     app.include_router(health.router)
     app.include_router(workspaces.router)
+    from app.api.routes import registry
+    app.include_router(registry.router)
     
     return app

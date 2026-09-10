@@ -153,6 +153,7 @@ class CreateResourceRequest(BaseModel):
     resource_type: str = Field(..., min_length=1)
     provider_type: str = Field(..., min_length=1)
     desired_state: str = Field(..., min_length=1)
+    config: Dict[str, str | list | dict] = Field(default_factory=dict)
 
 @router.post("/{workspace_id}/resources")
 async def add_resource(workspace_id: str, req: CreateResourceRequest):
@@ -173,7 +174,8 @@ async def add_resource(workspace_id: str, req: CreateResourceRequest):
             name=req.name.strip(),
             resource_type=req.resource_type.strip(),
             provider_type=req.provider_type.strip(),
-            desired_state=desired_state_enum
+            desired_state=desired_state_enum,
+            config=req.config
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -217,6 +219,7 @@ async def update_resource(workspace_id: str, resource_id: str, req: CreateResour
         target_resource.resource_type = req.resource_type.strip()
         target_resource.provider_type = req.provider_type.strip()
         target_resource.desired_state = desired_state_enum
+        target_resource.config = req.config
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
         

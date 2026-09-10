@@ -94,7 +94,7 @@ class WorkspaceRepository {
     }
   }
 
-  Future<Resource> addResource(String workspaceId, String name, String resourceType, String providerType, String desiredState) async {
+  Future<Resource> addResource(String workspaceId, String name, String resourceType, String providerType, String desiredState, Map<String, dynamic> config) async {
     try {
       final response = await http.post(
         Uri.parse('$_baseUrl/workspaces/$workspaceId/resources'),
@@ -104,6 +104,7 @@ class WorkspaceRepository {
           'resource_type': resourceType,
           'provider_type': providerType,
           'desired_state': desiredState,
+          'config': config,
         }),
       );
       
@@ -118,7 +119,7 @@ class WorkspaceRepository {
     }
   }
 
-  Future<Resource> updateResource(String workspaceId, String resourceId, String name, String resourceType, String providerType, String desiredState) async {
+  Future<Resource> updateResource(String workspaceId, String resourceId, String name, String resourceType, String providerType, String desiredState, Map<String, dynamic> config) async {
     try {
       final response = await http.put(
         Uri.parse('$_baseUrl/workspaces/$workspaceId/resources/$resourceId'),
@@ -128,6 +129,7 @@ class WorkspaceRepository {
           'resource_type': resourceType,
           'provider_type': providerType,
           'desired_state': desiredState,
+          'config': config,
         }),
       );
       
@@ -137,6 +139,53 @@ class WorkspaceRepository {
       } else {
         throw Exception('Failed to update resource. Status code: ${response.statusCode}');
       }
+    } catch (e) {
+      throw Exception('Failed to connect to backend: $e');
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> getRegisteredApps() async {
+    try {
+      final response = await http.get(Uri.parse('$_baseUrl/registry/apps'));
+      if (response.statusCode == 200) {
+        return List<Map<String, dynamic>>.from(json.decode(response.body));
+      }
+      return [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> discoverApps() async {
+    try {
+      final response = await http.get(Uri.parse('$_baseUrl/registry/apps/discover'));
+      if (response.statusCode == 200) {
+        return List<Map<String, dynamic>>.from(json.decode(response.body));
+      }
+      return [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  Future<Map<String, dynamic>> registerApp(String name, String executablePath) async {
+    try {
+      // Create a basic ID from name
+      final id = name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '-');
+      final response = await http.post(
+        Uri.parse('$_baseUrl/registry/apps'),
+        headers: {'Content-Type': 'application/json'},
+        body: json.encode({
+          'id': id,
+          'display_name': name,
+          'executable_path': executablePath,
+          'source': 'manual',
+        }),
+      );
+      if (response.statusCode == 200) {
+        return json.decode(response.body);
+      }
+      throw Exception('Failed to register application');
     } catch (e) {
       throw Exception('Failed to connect to backend: $e');
     }
