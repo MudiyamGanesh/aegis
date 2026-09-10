@@ -23,6 +23,7 @@ class Resource {
   final String desiredState;
   final bool required;
   final RetryPolicy retryPolicy;
+  final Map<String, dynamic> config;
 
   const Resource({
     required this.id,
@@ -32,6 +33,7 @@ class Resource {
     required this.desiredState,
     this.required = true,
     required this.retryPolicy,
+    this.config = const {},
   });
 
   factory Resource.fromJson(Map<String, dynamic> json) {
@@ -45,6 +47,7 @@ class Resource {
       retryPolicy: json['retry_policy'] != null
           ? RetryPolicy.fromJson(json['retry_policy'] as Map<String, dynamic>)
           : const RetryPolicy(maxAttempts: 3, timeoutSeconds: 300.0),
+      config: json['config'] as Map<String, dynamic>? ?? {},
     );
   }
 }
