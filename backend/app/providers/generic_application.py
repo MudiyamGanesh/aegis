@@ -26,30 +26,61 @@ class GenericApplicationProvider(BaseProvider):
         and matches the creation time (preventing PID recycling issues).
         """
         tracking_file = self._get_tracking_file(str(resource.id))
-        if not tracking_file.exists():
-            return None
 
-        try:
-            with open(tracking_file, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            
-            pid = data.get("pid")
-            create_time = data.get("create_time")
-            
-            if not pid or not create_time:
-                return None
+        if tracking_file.exists():
+            try:
+                with open(tracking_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                
+                pid = data.get("pid")
+                create_time = data.get("create_time")
+                
+                if pid and create_time:
+                    process = psutil.Process(pid)
+                    
+                    # Compare creation times to prevent matching a recycled PID
+                    # We allow a small tolerance in float comparison if necessary, but psutil usually returns exact float
+                    if abs(process.create_time() - create_time) < 0.1:
+                        return process
+                
+            except (json.JSONDecodeError, psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+            except Exception:
+                pass
 
-            process = psutil.Process(pid)
-            
-            # Compare creation times to prevent matching a recycled PID
-            # We allow a small tolerance in float comparison if necessary, but psutil usually returns exact float
-            if abs(process.create_time() - create_time) < 0.1:
-                return process
-            
-        except (json.JSONDecodeError, psutil.NoSuchProcess, psutil.AccessDenied):
-            pass
-        except Exception:
-            pass
+        # Fallback: scan all system processes for the exact executable path
+        # This allows us to detect applications launched before Aegis, or manually relaunched by the user.
+        expected_exe = resource.config.get("executable")
+        if expected_exe and isinstance(expected_exe, str):
+            try:
+                # Normalize the expected path for comparison
+                expected_norm = os.path.normcase(os.path.normpath(expected_exe))
+                
+                # Iterate through all running processes
+                for proc in psutil.process_iter(['exe']):
+                    try:
+                        proc_exe = proc.info.get('exe')
+                        if proc_exe:
+                            proc_norm = os.path.normcase(os.path.normpath(proc_exe))
+                            if proc_norm == expected_norm:
+                                # Found the application!
+                                # Let's update the tracking file so we can fast-path next time.
+                                try:
+                                    tracking_data = {
+                                        "pid": proc.pid,
+                                        "create_time": proc.create_time(),
+                                        "executable": expected_exe
+                                    }
+                                    with open(tracking_file, "w", encoding="utf-8") as f:
+                                        json.dump(tracking_data, f)
+                                except Exception:
+                                    pass # Best effort tracking update
+                                    
+                                return proc
+                    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                        continue
+            except Exception:
+                pass
 
         return None
 
@@ -69,8 +100,12 @@ class GenericApplicationProvider(BaseProvider):
     async def detect(self, resource: Resource) -> str:
         """Detects if the process is running."""
         process = self._get_running_process(resource)
-        if process and process.is_running() and process.status() != psutil.STATUS_ZOMBIE:
-            return CurrentState.RUNNING.value
+        if process:
+            try:
+                if process.is_running() and process.status() != psutil.STATUS_ZOMBIE:
+                    return CurrentState.RUNNING.value
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
         
         # If tracking file exists but process is gone, clean it up
         tracking_file = self._get_tracking_file(str(resource.id))

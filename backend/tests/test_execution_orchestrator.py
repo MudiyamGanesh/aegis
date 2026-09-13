@@ -148,14 +148,20 @@ async def test_single_resource_already_satisfied(orchestrator, mock_registry):
     resource = create_resource(desired_state=DesiredState.READY)
     workspace = Workspace(id=uuid4(), name="single", resources=[resource], dependencies=[])
     
-    MockLifecycleProvider.detect_states = ["ready"]
+    # 1st detect: ready -> NO execution needed
+    # 2nd detect (via verify): ready -> verify succeeds
+    MockLifecycleProvider.detect_states = ["ready", "ready"]
     
     result = await orchestrator.orchestrate(workspace)
     
     assert result.status == WorkspaceExecutionStatus.SUCCESS
     res_result = result.resource_results[resource.id]
     assert res_result.status == ResourceExecutionStatus.SUCCESS
-    assert "Desired state satisfied" in res_result.message
+    assert "Execution succeeded and verified" in res_result.message
+    
+    calls = MockLifecycleProvider.calls
+    # Should skip 'execute' but still call 'verify'
+    assert calls == ["validate", "detect", "detect"]
 
 
 @pytest.mark.asyncio
@@ -209,8 +215,8 @@ async def test_verification_failure_and_retry_exhaustion(orchestrator, mock_regi
     
     calls = MockLifecycleProvider.calls
     # attempt 1: validate -> detect -> execute -> detect(verify fails)
-    # attempt 2: detect -> execute -> detect(verify fails) -> exhaust
-    assert calls == ["validate", "detect", "execute", "detect", "detect", "execute", "detect"]
+    # attempt 2: detect(verify fails) -> exhaust
+    assert calls == ["validate", "detect", "execute", "detect", "detect"]
 
 
 @pytest.mark.asyncio

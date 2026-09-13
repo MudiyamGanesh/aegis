@@ -40,6 +40,17 @@ def _is_noisy_executable(path: str, filename: str) -> bool:
 
     return False
 
+def _normalize_app_name(name: str) -> str:
+    name = name.lower()
+    for drop in ["microsoft ", " (user)", " (x64)", " (x86)", " (arm64)", ".exe"]:
+        name = name.replace(drop, "")
+    return name.strip()
+
+def _generate_app_id(name: str) -> str:
+    import re
+    normalized = _normalize_app_name(name)
+    return re.sub(r'[^a-z0-9]', '-', normalized).strip('-')
+
 def _get_uninstall_records() -> List[dict]:
     """Scans Uninstall registry keys for application metadata."""
     records = []
@@ -162,14 +173,16 @@ def discover_applications() -> List[AppRecord]:
                 break
                 
         record = AppRecord(
-            id=app_id.lower(),
+            id=_generate_app_id(name),
             display_name=name,
             app_type=app_type,
             executable_path=executable_path,
             publisher=publisher,
             source="start_menu"
         )
-        apps_dict[record.id] = record
+        # Handle case where multiple Start Menu apps might map to the same generated ID
+        if record.id not in apps_dict or record.app_type != "packaged":
+             apps_dict[record.id] = record
 
     # 2. Process App Paths as fallback
     seen_paths = {app.executable_path.lower() for app in apps_dict.values() if app.app_type == "desktop"}
@@ -233,7 +246,7 @@ def discover_applications() -> List[AppRecord]:
                                         display_name = "Google Chrome"
 
                                 apps_dict[path_lower] = AppRecord(
-                                    id=os.path.splitext(base_name)[0].lower(),
+                                    id=_generate_app_id(display_name),
                                     display_name=display_name,
                                     app_type="desktop",
                                     executable_path=path,
@@ -249,15 +262,32 @@ def discover_applications() -> List[AppRecord]:
 
     final_apps = list(apps_dict.values())
     
-    # Final Deduplication by display name (keep the start_menu one if duplicates exist)
+    # Final Deduplication by generated ID
     deduped = {}
     for app in final_apps:
-        key = app.display_name.lower()
+        key = app.id
         if key not in deduped:
             deduped[key] = app
         else:
-            if app.source == "start_menu":
-                 deduped[key] = app
+            existing = deduped[key]
+            existing_is_abs = os.path.isabs(existing.executable_path) and existing.executable_path.lower().endswith('.exe')
+            new_is_abs = os.path.isabs(app.executable_path) and app.executable_path.lower().endswith('.exe')
+            
+            # Prefer the cleaner/shorter name
+            best_name = existing.display_name if len(existing.display_name) <= len(app.display_name) else app.display_name
+            
+            if new_is_abs and not existing_is_abs:
+                app.display_name = best_name
+                # Inherit the source as start_menu if we're essentially enriching the start menu entry
+                if existing.source == "start_menu":
+                    app.source = "start_menu"
+                deduped[key] = app
+            elif not new_is_abs and not existing_is_abs:
+                if app.source == "start_menu":
+                    app.display_name = best_name
+                    deduped[key] = app
+            else:
+                existing.display_name = best_name
 
     final_apps = list(deduped.values())
     final_apps.sort(key=lambda x: x.display_name.lower())

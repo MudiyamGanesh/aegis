@@ -16,6 +16,12 @@ from app.providers.generic_application import GenericApplicationProvider
 def provider():
     return GenericApplicationProvider()
 
+@pytest.fixture(autouse=True)
+def mock_process_iter(monkeypatch):
+    # By default, don't let the fallback find the pytest process (sys.executable)
+    # Tests that want to test the fallback can override this monkeypatch
+    monkeypatch.setattr(psutil, "process_iter", lambda attrs=None: [])
+
 
 @pytest.fixture
 def valid_config() -> Dict[str, Any]:
@@ -123,9 +129,12 @@ async def test_detect_handles_stale_pid_file(provider, resource):
     assert not tracking_file.exists()
 
 @pytest.mark.asyncio
-async def test_process_exits_immediately(provider, resource):
+async def test_process_exits_immediately(provider, resource, monkeypatch):
     # Use a command that exits right away
     resource.config["args"] = ["-c", "pass"]
+    
+    # Mock process_iter so the fallback doesn't incorrectly find the pytest runner itself (which is sys.executable)
+    monkeypatch.setattr(psutil, "process_iter", lambda attrs=None: [])
     
     await provider.execute(resource)
     
@@ -138,3 +147,37 @@ async def test_process_exits_immediately(provider, resource):
             break
             
     assert state == CurrentState.STOPPED.value
+
+@pytest.mark.asyncio
+async def test_detect_fallback_to_psutil(provider, resource, monkeypatch):
+    # Ensure tracking file is absent
+    tracking_file = provider._get_tracking_file(str(resource.id))
+    if tracking_file.exists():
+        tracking_file.unlink()
+        
+    class MockProcess:
+        def __init__(self, exe_path):
+            self.info = {'exe': exe_path}
+            self.pid = 12345
+        def create_time(self):
+            return 1000.0
+        def is_running(self):
+            return True
+        def status(self):
+            return psutil.STATUS_RUNNING
+            
+    def mock_process_iter(attrs=None):
+        return [MockProcess(sys.executable)]
+        
+    monkeypatch.setattr(psutil, "process_iter", mock_process_iter)
+    
+    # It should detect it based on sys.executable matching
+    state = await provider.detect(resource)
+    assert state == CurrentState.RUNNING.value
+    
+    # And it should have created a new tracking file
+    assert tracking_file.exists()
+    with open(tracking_file, "r") as f:
+        data = json.load(f)
+        assert data["pid"] == 12345
+        assert data["executable"] == sys.executable

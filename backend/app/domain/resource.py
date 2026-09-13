@@ -6,7 +6,7 @@ class RetryPolicy(BaseModel):
     """
     Defines the retry and timeout constraints for a resource execution.
     """
-    max_attempts: int = Field(default=3, ge=1, description="Maximum total attempts allowed to reach desired state")
+    max_attempts: int = Field(default=15, ge=1, description="Maximum total attempts allowed to reach desired state")
     timeout_seconds: float = Field(default=300.0, gt=0, description="Maximum allowed duration in seconds before timing out")
 
 

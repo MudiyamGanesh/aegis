@@ -77,7 +77,7 @@ def test_evaluator_deterministic_results():
 def test_default_policy_evaluation():
     policy = RetryPolicy()
     
-    # Defaults are 3 attempts, 300 seconds
-    assert RetryEvaluator.evaluate(attempt_count=2, elapsed_time=299.0, policy=policy).can_retry is True
-    assert RetryEvaluator.evaluate(attempt_count=3, elapsed_time=299.0, policy=policy).can_retry is False
+    # Defaults are 15 attempts, 300 seconds
+    assert RetryEvaluator.evaluate(attempt_count=14, elapsed_time=299.0, policy=policy).can_retry is True
+    assert RetryEvaluator.evaluate(attempt_count=15, elapsed_time=299.0, policy=policy).can_retry is False
     assert RetryEvaluator.evaluate(attempt_count=1, elapsed_time=301.0, policy=policy).can_retry is False

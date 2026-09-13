@@ -139,31 +139,22 @@ class ExecutionOrchestrator:
             await provider.validate(resource)
             await self._emit_event("RESOURCE_STARTING", {"resource_id": str(resource.id), "resource_name": resource.name})
             
-            while True:
-                # 3. Detect current state
-                await self._emit_event("RESOURCE_DETECTING", {"resource_id": str(resource.id), "resource_name": resource.name})
-                current_state = await self._detector.detect_state(resource)
-                
-                # 4. Produce reconciliation decision
-                recon = StateReconciler.decide(current_state, resource.desired_state)
-                
-                # 5. If no action required, succeed
-                if not recon.needs_action:
-                    await self._emit_event("RESOURCE_READY", {"resource_id": str(resource.id), "resource_name": resource.name})
-                    return ResourceExecutionResult(
-                        resource_id=resource.id,
-                        resource_name=resource.name,
-                        status=ResourceExecutionStatus.SUCCESS,
-                        required=resource.required,
-                        message="Desired state satisfied.",
-                        elapsed_seconds=self._time_fn() - start_time
-                    )
-                    
-                # 6. Execute provider action
+            # 3. Detect current state
+            await self._emit_event("RESOURCE_DETECTING", {"resource_id": str(resource.id), "resource_name": resource.name})
+            current_state = await self._detector.detect_state(resource)
+            
+            # 4. Produce reconciliation decision
+            recon = StateReconciler.decide(current_state, resource.desired_state)
+            
+            # 5. Execute provider action ONCE if required
+            if recon.needs_action:
                 await self._emit_event("RESOURCE_EXECUTING", {"resource_id": str(resource.id), "resource_name": resource.name})
                 await provider.execute(resource)
-                
-                # 7. Verify resulting state
+            else:
+                await self._emit_event("RESOURCE_SKIPPED_EXECUTION", {"resource_id": str(resource.id), "resource_name": resource.name, "reason": "Already satisfied"})
+            
+            # 6. Verification polling loop
+            while True:
                 await self._emit_event("RESOURCE_VERIFYING", {"resource_id": str(resource.id), "resource_name": resource.name})
                 ver_res = await self._verifier.verify(resource)
                 if ver_res.is_verified:
@@ -193,7 +184,7 @@ class ExecutionOrchestrator:
                         elapsed_seconds=self._time_fn() - start_time
                     )
                     
-                # Small wait before retrying detection to avoid tight CPU loop
+                # Small wait before retrying verification
                 await self._sleep_fn(1.0)
                 
         except Exception as e:

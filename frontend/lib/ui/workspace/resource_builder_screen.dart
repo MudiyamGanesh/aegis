@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:file_picker/file_picker.dart';
 
 import '../../core/app_search.dart';
 import '../../core/theme.dart';
@@ -30,9 +31,10 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
   final _commandController = TextEditingController();
   final _cwdController = TextEditingController();
   final _appManualPathController = TextEditingController();
+  final _projectPathController = TextEditingController();
 
   String _selectedIntent = 'Application';
-  final List<String> _intents = ['Application', 'Website', 'Folder', 'File', 'Command'];
+  final List<String> _intents = ['Application', 'Application + Project', 'Website', 'Browser + Website', 'File'];
 
   bool _isSaving = false;
   String? _errorText;
@@ -47,47 +49,44 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
   bool _isManualMode = false;
   final _searchController = TextEditingController();
 
+  List<String> _availableBrowsers = ['Google Chrome'];
   final WorkspaceRepository _repository = WorkspaceRepository();
 
   @override
   void initState() {
     super.initState();
     _loadApps();
+    _loadBrowsers();
     
     if (widget.resource != null) {
       _nameController.text = widget.resource!.name;
       
-      // Reverse map the intent
       final res = widget.resource!;
       if (res.resourceType == 'application') {
         _selectedIntent = 'Application';
-        _selectedAppPath = res.config['executable'] as String?;
-        // If not in known apps, we'll select manual after load
+        _selectedAppPath = res.config['app_path'] as String?;
+        if (_selectedAppPath != null) {
+          _appManualPathController.text = _selectedAppPath!;
+        }
+      } else if (res.resourceType == 'application_project') {
+        _selectedIntent = 'Application + Project';
+        _selectedAppPath = res.config['app_path'] as String?;
+        if (res.config.containsKey('project_path')) {
+          _projectPathController.text = res.config['project_path'] as String;
+        }
         if (_selectedAppPath != null) {
           _appManualPathController.text = _selectedAppPath!;
         }
       } else if (res.resourceType == 'website') {
         _selectedIntent = 'Website';
-        final args = res.config['args'] as List<dynamic>?;
-        if (args != null && args.isNotEmpty) {
-          _urlController.text = args[0] as String;
-        }
-      } else if (res.resourceType == 'folder') {
-        _selectedIntent = 'Folder';
-        final args = res.config['args'] as List<dynamic>?;
-        if (args != null && args.isNotEmpty) {
-          _pathController.text = args[0] as String;
-        }
+        _urlController.text = res.config['url'] as String? ?? '';
+      } else if (res.resourceType == 'browser_website') {
+        _selectedIntent = 'Browser + Website';
+        _urlController.text = res.config['url'] as String? ?? '';
+        _browserController.text = res.config['browser'] as String? ?? '';
       } else if (res.resourceType == 'file') {
         _selectedIntent = 'File';
-        final args = res.config['args'] as List<dynamic>?;
-        if (args != null && args.isNotEmpty) {
-          _pathController.text = args[0] as String;
-        }
-      } else if (res.resourceType == 'command') {
-        _selectedIntent = 'Command';
-        _commandController.text = res.config['command'] as String? ?? '';
-        _cwdController.text = res.config['cwd'] as String? ?? '';
+        _pathController.text = res.config['path'] as String? ?? '';
       }
     }
   }
@@ -102,7 +101,7 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
         _isLoadingApps = false;
         
         // Ensure selected path is valid or set to manual
-        if (_selectedIntent == 'Application' && _selectedAppPath != null) {
+        if ((_selectedIntent == 'Application' || _selectedIntent == 'Application + Project') && _selectedAppPath != null) {
           final foundApp = apps.where((a) => a['executable_path'] == _selectedAppPath).toList();
           if (foundApp.isEmpty) {
              _isManualMode = true;
@@ -115,6 +114,27 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
       _discoverAppsSilent();
     } catch (e) {
       setState(() => _isLoadingApps = false);
+    }
+  }
+
+  Future<void> _loadBrowsers() async {
+    try {
+      final data = await _repository.getBrowsers();
+      if (!mounted) return;
+      setState(() {
+        _availableBrowsers = List<String>.from(data['browsers'] ?? []);
+        if (_availableBrowsers.isEmpty) {
+          _availableBrowsers = ['Google Chrome', 'Microsoft Edge'];
+        }
+        
+        if (_browserController.text.isEmpty && data['default_browser'] != null && data['default_browser'].toString().isNotEmpty) {
+          _browserController.text = data['default_browser'];
+        } else if (_browserController.text.isEmpty) {
+           _browserController.text = _availableBrowsers.first;
+        }
+      });
+    } catch (e) {
+      // Keep default
     }
   }
   
@@ -158,6 +178,8 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
     }
   }
 
+  final _browserController = TextEditingController();
+
   @override
   void dispose() {
     _searchController.dispose();
@@ -167,7 +189,31 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
     _commandController.dispose();
     _cwdController.dispose();
     _appManualPathController.dispose();
+    _projectPathController.dispose();
+    _browserController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickPath(TextEditingController controller, {bool folderOnly = false}) async {
+    try {
+      String? path;
+      if (folderOnly) {
+        path = await FilePicker.platform.getDirectoryPath(dialogTitle: 'Select Folder');
+      } else {
+        FilePickerResult? result = await FilePicker.platform.pickFiles(dialogTitle: 'Select File or Folder');
+        if (result != null) {
+          path = result.files.single.path;
+        }
+      }
+      
+      if (path != null) {
+        controller.text = path.replaceAll('"', '');
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed to pick path: $e')));
+      }
+    }
   }
 
   Future<void> _handleSave() async {
@@ -175,9 +221,17 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
       return;
     }
 
-    if (_selectedIntent == 'Application' && !_isManualMode && (_selectedAppPath == null || _selectedAppPath!.isEmpty)) {
+    if ((_selectedIntent == 'Application' || _selectedIntent == 'Application + Project') && !_isManualMode && (_selectedAppPath == null || _selectedAppPath!.isEmpty)) {
       setState(() => _errorText = 'Please select an application or choose manual configuration.');
       return;
+    }
+
+    if (_selectedIntent == 'Application + Project') {
+      String pathToCheck = _isManualMode ? _appManualPathController.text.trim() : (_selectedAppPath ?? '');
+      if (pathToCheck.startsWith('shell:AppsFolder')) {
+        setState(() => _errorText = 'Windows Store apps (shell:AppsFolder) do not support passing a project or arguments. Please select a standard application or choose "Application" instead of "Application + Project".');
+        return;
+      }
     }
 
     setState(() {
@@ -187,58 +241,63 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
 
     try {
       String resourceType = '';
-      String providerType = '';
+      String providerType = 'intent';
       Map<String, dynamic> config = {};
       String desiredState = 'ready';
 
       switch (_selectedIntent) {
         case 'Application':
-          resourceType = 'application';
-          providerType = 'generic_application';
+        case 'Application + Project':
+          resourceType = _selectedIntent == 'Application' ? 'application' : 'application_project';
           String execPath = _selectedAppPath ?? '';
           if (_isManualMode) {
             execPath = _appManualPathController.text.trim();
-            // Try to register it
+            // Try to register it and get the generated id
             try {
-              await _repository.registerApp(_nameController.text.trim(), execPath);
-            } catch (_) {} // Ignore if fails, we still save the workspace resource
+              final result = await _repository.registerApp(_nameController.text.trim(), execPath);
+              config = {'app_id': result['id']};
+            } catch (_) {
+              config = {'app_path': execPath};
+            }
+          } else {
+             final foundApp = _knownApps.where((a) => a['executable_path'] == _selectedAppPath).toList();
+             if (foundApp.isNotEmpty) {
+                 config = {
+                   'app_id': foundApp.first['id'],
+                   'app_path': foundApp.first['executable_path']
+                 };
+             } else {
+                 config = {'app_path': execPath};
+             }
           }
           
-          if (execPath.startsWith('shell:AppsFolder\\')) {
-            config = {'executable': 'explorer.exe', 'args': [execPath]};
-          } else {
-            config = {'executable': execPath};
+          if (_selectedIntent == 'Application + Project' && _projectPathController.text.trim().isNotEmpty) {
+             config['project_path'] = _projectPathController.text.trim();
           }
-          desiredState = 'running'; // Apps usually want to be running
           break;
         case 'Website':
           resourceType = 'website';
-          providerType = 'generic_application';
-          config = {'executable': 'explorer', 'args': [_urlController.text.trim()]};
-          desiredState = 'ready';
+          config = {'url': _urlController.text.trim()};
           break;
-        case 'Folder':
-          resourceType = 'folder';
-          providerType = 'generic_application';
-          config = {'executable': 'explorer', 'args': [_pathController.text.trim()]};
-          desiredState = 'ready';
+        case 'Browser + Website':
+          resourceType = 'browser_website';
+          config = {
+            'url': _urlController.text.trim(),
+            'browser': _browserController.text.trim(),
+          };
           break;
         case 'File':
           resourceType = 'file';
-          providerType = 'generic_application';
-          config = {'executable': 'explorer', 'args': [_pathController.text.trim()]};
-          desiredState = 'ready';
+          config = {'path': _pathController.text.trim()};
           break;
         case 'Command':
           resourceType = 'command';
-          providerType = 'command';
           config = {
             'command': _commandController.text.trim(),
           };
           if (_cwdController.text.trim().isNotEmpty) {
             config['cwd'] = _cwdController.text.trim();
           }
-          desiredState = 'ready';
           break;
       }
 
@@ -469,12 +528,15 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
   Widget _buildIntentFields() {
     switch (_selectedIntent) {
       case 'Application':
-        return _buildApplicationFields();
+        return _buildApplicationFields(withProject: false);
+      case 'Application + Project':
+        return _buildApplicationFields(withProject: true);
       case 'Website':
         return _buildWebsiteFields();
-      case 'Folder':
+      case 'Browser + Website':
+        return _buildBrowserWebsiteFields();
       case 'File':
-        return _buildPathFields();
+        return _buildPathFields(folderOnly: false);
       case 'Command':
         return _buildCommandFields();
       default:
@@ -482,7 +544,7 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
     }
   }
 
-  Widget _buildApplicationFields() {
+  Widget _buildApplicationFields({required bool withProject}) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -677,6 +739,92 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
             ),
           ),
         ],
+        
+        if (withProject) ...[
+          const SizedBox(height: 24),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: TextFormField(
+                  controller: _projectPathController,
+                  style: const TextStyle(color: AegisTheme.textPrimary),
+                  decoration: const InputDecoration(
+                    labelText: 'Project / Folder to Open',
+                    hintText: 'e.g., D:\\Projects\\MyApp',
+                    labelStyle: TextStyle(color: AegisTheme.textSecondary),
+                    hintStyle: TextStyle(color: Colors.white24),
+                    enabledBorder: OutlineInputBorder(
+                      borderSide: BorderSide(color: Colors.white24),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderSide: BorderSide(color: AegisTheme.aegisBlue),
+                    ),
+                  ),
+                  validator: (value) {
+                    if (value == null || value.trim().isEmpty) {
+                      return 'Project path is required';
+                    }
+                    return null;
+                  },
+                ),
+              ),
+              const SizedBox(width: 16),
+              Padding(
+                padding: const EdgeInsets.only(top: 4.0),
+                child: ElevatedButton.icon(
+                  onPressed: () => _pickPath(_projectPathController, folderOnly: true),
+                  icon: const Icon(Icons.folder_open),
+                  label: const Text('Browse'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AegisTheme.surface,
+                    foregroundColor: AegisTheme.aegisBlue,
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                    side: BorderSide(color: AegisTheme.aegisBlue.withValues(alpha: 0.5)),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildBrowserWebsiteFields() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        DropdownButtonFormField<String>(
+          initialValue: _browserController.text.isNotEmpty ? _browserController.text : null,
+          dropdownColor: AegisTheme.surface,
+          style: const TextStyle(color: AegisTheme.textPrimary),
+          decoration: const InputDecoration(
+            labelText: 'Browser',
+            labelStyle: TextStyle(color: AegisTheme.textSecondary),
+            enabledBorder: OutlineInputBorder(
+              borderSide: BorderSide(color: Colors.white24),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderSide: BorderSide(color: AegisTheme.aegisBlue),
+            ),
+          ),
+          items: _availableBrowsers.map((String browser) {
+            return DropdownMenuItem(
+              value: browser,
+              child: Text(browser),
+            );
+          }).toList(),
+          onChanged: (String? newValue) {
+            if (newValue != null) {
+              setState(() {
+                _browserController.text = newValue;
+              });
+            }
+          },
+        ),
+        const SizedBox(height: 24),
+        _buildWebsiteFields(),
       ],
     );
   }
@@ -709,28 +857,50 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
     );
   }
 
-  Widget _buildPathFields() {
-    return TextFormField(
-      controller: _pathController,
-      style: const TextStyle(color: AegisTheme.textPrimary),
-      decoration: InputDecoration(
-        labelText: 'Path',
-        hintText: _selectedIntent == 'Folder' ? 'D:\\Projects\\MyApp' : 'D:\\Projects\\MyApp\\README.md',
-        labelStyle: const TextStyle(color: AegisTheme.textSecondary),
-        hintStyle: const TextStyle(color: Colors.white24),
-        enabledBorder: const OutlineInputBorder(
-          borderSide: BorderSide(color: Colors.white24),
+  Widget _buildPathFields({required bool folderOnly}) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: TextFormField(
+            controller: _pathController,
+            style: const TextStyle(color: AegisTheme.textPrimary),
+            decoration: InputDecoration(
+              labelText: folderOnly ? 'Folder Path' : 'File Path',
+              hintText: folderOnly ? 'D:\\Projects\\MyApp' : 'D:\\Projects\\MyApp\\README.md',
+              labelStyle: const TextStyle(color: AegisTheme.textSecondary),
+              hintStyle: const TextStyle(color: Colors.white24),
+              enabledBorder: const OutlineInputBorder(
+                borderSide: BorderSide(color: Colors.white24),
+              ),
+              focusedBorder: const OutlineInputBorder(
+                borderSide: BorderSide(color: AegisTheme.aegisBlue),
+              ),
+            ),
+            validator: (value) {
+              if (value == null || value.trim().isEmpty) {
+                return 'Path is required';
+              }
+              return null;
+            },
+          ),
         ),
-        focusedBorder: const OutlineInputBorder(
-          borderSide: BorderSide(color: AegisTheme.aegisBlue),
+        const SizedBox(width: 16),
+        Padding(
+          padding: const EdgeInsets.only(top: 4.0),
+          child: ElevatedButton.icon(
+            onPressed: () => _pickPath(_pathController, folderOnly: folderOnly),
+            icon: Icon(folderOnly ? Icons.folder_open : Icons.file_present),
+            label: const Text('Browse'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AegisTheme.surface,
+              foregroundColor: AegisTheme.aegisBlue,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+              side: BorderSide(color: AegisTheme.aegisBlue.withValues(alpha: 0.5)),
+            ),
+          ),
         ),
-      ),
-      validator: (value) {
-        if (value == null || value.trim().isEmpty) {
-          return 'Path is required';
-        }
-        return null;
-      },
+      ],
     );
   }
 

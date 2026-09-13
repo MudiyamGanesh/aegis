@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="ProjectModuleManager">
+    <modules>
+      <module fileurl="file://$PROJECT_DIR$/.idea/Aegis.iml" filepath="$PROJECT_DIR$/.idea/Aegis.iml" />
+      <module fileurl="file://$PROJECT_DIR$/frontend/windows/flutter/ephemeral/.plugin_symlinks/jni/android/android.iml" filepath="$PROJECT_DIR$/frontend/windows/flutter/ephemeral/.plugin_symlinks/jni/android/android.iml" />
+      <module fileurl="file://$PROJECT_DIR$/frontend/windows/flutter/ephemeral/.plugin_symlinks/file_picker/android/android2.iml" filepath="$PROJECT_DIR$/frontend/windows/flutter/ephemeral/.plugin_symlinks/file_picker/android/android2.iml" />
+      <module fileurl="file://$PROJECT_DIR$/frontend/windows/flutter/ephemeral/.plugin_symlinks/jni/java/jni.iml" filepath="$PROJECT_DIR$/frontend/windows/flutter/ephemeral/.plugin_symlinks/jni/java/jni.iml" />
+      <module fileurl="file://$PROJECT_DIR$/frontend/windows/flutter/ephemeral/.plugin_symlinks/jni/example/android/app/src/main/kotlin/kotlin.iml" filepath="$PROJECT_DIR$/frontend/windows/flutter/ephemeral/.plugin_symlinks/jni/example/android/app/src/main/kotlin/kotlin.iml" />
+      <module fileurl="file://$PROJECT_DIR$/frontend/windows/flutter/ephemeral/.plugin_symlinks/file_picker/example/android/app/src/main/kotlin/kotlin2.iml" filepath="$PROJECT_DIR$/frontend/windows/flutter/ephemeral/.plugin_symlinks/file_picker/example/android/app/src/main/kotlin/kotlin2.iml" />
+      <module fileurl="file://$PROJECT_DIR$/frontend/windows/flutter/ephemeral/.plugin_symlinks/jni/example/android/app/src/main/main.iml" filepath="$PROJECT_DIR$/frontend/windows/flutter/ephemeral/.plugin_symlinks/jni/example/android/app/src/main/main.iml" />
+      <module fileurl="file://$PROJECT_DIR$/frontend/windows/flutter/ephemeral/.plugin_symlinks/file_picker/example/android/app/src/main/main2.iml" filepath="$PROJECT_DIR$/frontend/windows/flutter/ephemeral/.plugin_symlinks/file_picker/example/android/app/src/main/main2.iml" />
+    </modules>
+  </component>
+</project>

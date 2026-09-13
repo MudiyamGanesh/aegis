@@ -3,9 +3,15 @@ from typing import List
 from pydantic import BaseModel
 
 from app.discovery.application import discover_applications, AppRecord
+from app.discovery.browsers import get_browser_inventory
 from app.storage.registry import app_registry
 
 router = APIRouter(prefix="/registry/apps", tags=["registry"])
+
+@router.get("/browsers")
+async def list_browsers():
+    """Returns a list of installed browsers and the default browser."""
+    return get_browser_inventory()
 
 @router.get("/discover", response_model=List[AppRecord])
 async def trigger_discovery():

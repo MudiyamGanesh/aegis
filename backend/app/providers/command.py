@@ -4,6 +4,9 @@ from app.domain.resource import Resource
 from app.domain.state import DesiredState, CurrentState
 from app.providers.base import BaseProvider
 
+# Track executed commands by ID so detect can return READY after execution
+_EXECUTED_COMMANDS = set()
+
 class CommandProvider(BaseProvider):
     """
     Executes a command safely without shell=True.
@@ -31,12 +34,9 @@ class CommandProvider(BaseProvider):
         """
         Commands represent point-in-time actions (unless backgrounded). 
         For simple execution, we treat it as absent initially, and it reaches ready after execution.
-        This is a simplification.
         """
-        # Command execution state tracking is complex without a daemon.
-        # We will assume it needs to be executed if desired state is READY and we haven't run it.
-        # For simplicity, returning ABSENT will trigger reconcile if desired is READY.
-        # In a real system, we'd track last execution time/status.
+        if str(resource.id) in _EXECUTED_COMMANDS:
+            return CurrentState.READY.value
         return CurrentState.ABSENT.value
 
     async def reconcile(self, resource: Resource, current_state: str) -> bool:
@@ -70,6 +70,7 @@ class CommandProvider(BaseProvider):
                 cwd=cwd if cwd else None,
                 creationflags=creationflags
             )
+            _EXECUTED_COMMANDS.add(str(resource.id))
             # We are not waiting for completion here (fire and forget), similar to generic_application
         except Exception as e:
             raise RuntimeError(f"Failed to execute command '{args[0]}': {e}")

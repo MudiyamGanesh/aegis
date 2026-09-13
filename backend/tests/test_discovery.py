@@ -96,6 +96,7 @@ def test_discovery_windows(mock_get_start_apps, mock_get_uninstall, mock_exists,
     assert apps[3].display_name == "Google Chrome"
     assert apps[3].app_type == "desktop"
     assert apps[3].source == "start_menu"
+    assert apps[3].executable_path == "C:\\Program Files\\Google\\Chrome\\chrome.exe"
     
     assert apps[4].display_name == "Microsoft Visual Studio Code"
     assert apps[4].app_type == "desktop"

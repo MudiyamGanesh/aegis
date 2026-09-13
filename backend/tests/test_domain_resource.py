@@ -107,7 +107,7 @@ def test_resource_retry_policy_default_and_override():
         provider_type="local_process",
         desired_state="ready"
     )
-    assert resource_default.retry_policy.max_attempts == 3
+    assert resource_default.retry_policy.max_attempts == 15
     assert resource_default.retry_policy.timeout_seconds == 300.0
     
     custom_policy = RetryPolicy(max_attempts=1, timeout_seconds=10.0)

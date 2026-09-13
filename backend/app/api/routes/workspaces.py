@@ -151,7 +151,7 @@ async def get_workspace(workspace_id: str):
 class CreateResourceRequest(BaseModel):
     name: str = Field(..., min_length=1)
     resource_type: str = Field(..., min_length=1)
-    provider_type: str = Field(..., min_length=1)
+    provider_type: str = Field(default="intent", min_length=1)
     desired_state: str = Field(..., min_length=1)
     config: Dict[str, str | list | dict] = Field(default_factory=dict)
 
@@ -247,21 +247,31 @@ async def execute_workspace(workspace_id: str):
                 except Exception:
                     pass
 
-    # We shouldn't block the HTTP response waiting for full execution
-    # Start it as a background task
-    async def run_orchestration():
-        orchestrator = get_orchestrator(event_callback=broadcast_event)
-        try:
-            await orchestrator.orchestrate(workspace)
-        except Exception as e:
-            await broadcast_event({
-                "type": "ORCHESTRATION_ERROR",
-                "data": {"error": str(e)}
-            })
-
-    asyncio.create_task(run_orchestration())
+    orchestrator = get_orchestrator(event_callback=broadcast_event)
     
-    return {"message": "Execution started"}
+    try:
+        from app.execution.intent_resolver import IntentResolver
+        resolved_ws = IntentResolver.resolve_workspace(workspace)
+        result = await orchestrator.orchestrate(resolved_ws)
+        
+        return {
+            "status": result.status.value,
+            "workspace_name": result.workspace_name,
+            "resource_results": {
+                str(res_id): {
+                    "resource_name": res_result.resource_name,
+                    "status": res_result.status.value,
+                    "message": res_result.message
+                }
+                for res_id, res_result in result.resource_results.items()
+            }
+        }
+    except Exception as e:
+        await broadcast_event({
+            "type": "ORCHESTRATION_ERROR",
+            "data": {"error": str(e)}
+        })
+        raise HTTPException(status_code=500, detail=f"Execution failed: {str(e)}")
 
 @router.websocket("/{workspace_id}/events")
 async def websocket_endpoint(websocket: WebSocket, workspace_id: str):

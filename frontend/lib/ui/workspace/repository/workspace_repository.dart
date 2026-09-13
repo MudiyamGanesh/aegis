@@ -6,6 +6,16 @@ import '../models/workspace_models.dart';
 class WorkspaceRepository {
   final String _baseUrl = 'http://127.0.0.1:8000';
 
+  String _extractErrorMessage(http.Response response, String defaultMessage) {
+    try {
+      final Map<String, dynamic> data = json.decode(response.body);
+      if (data.containsKey('detail')) {
+        return data['detail'].toString();
+      }
+    } catch (_) {}
+    return '$defaultMessage. Status code: ${response.statusCode}';
+  }
+
   Future<List<Workspace>> getWorkspaces() async {
     try {
       final response = await http.get(Uri.parse('$_baseUrl/workspaces'));
@@ -14,9 +24,12 @@ class WorkspaceRepository {
         final List<dynamic> data = json.decode(response.body);
         return data.map((json) => Workspace.fromJson(json)).toList();
       } else {
-        throw Exception('Failed to load workspaces. Status code: ${response.statusCode}');
+        throw Exception(_extractErrorMessage(response, 'Failed to load workspaces'));
       }
     } catch (e) {
+      if (e is Exception && !e.toString().contains('Failed to connect to backend')) {
+        rethrow;
+      }
       throw Exception('Failed to connect to backend: $e');
     }
   }
@@ -29,9 +42,12 @@ class WorkspaceRepository {
         final Map<String, dynamic> data = json.decode(response.body);
         return Workspace.fromJson(data);
       } else {
-        throw Exception('Failed to load workspace. Status code: ${response.statusCode}');
+        throw Exception(_extractErrorMessage(response, 'Failed to load workspace'));
       }
     } catch (e) {
+      if (e is Exception && !e.toString().contains('Failed to connect to backend')) {
+        rethrow;
+      }
       throw Exception('Failed to connect to backend: $e');
     }
   }
@@ -51,9 +67,12 @@ class WorkspaceRepository {
         final Map<String, dynamic> data = json.decode(response.body);
         return Workspace.fromJson(data);
       } else {
-        throw Exception('Failed to create workspace. Status code: ${response.statusCode}');
+        throw Exception(_extractErrorMessage(response, 'Failed to create workspace'));
       }
     } catch (e) {
+      if (e is Exception && !e.toString().contains('Failed to connect to backend')) {
+        rethrow;
+      }
       throw Exception('Failed to connect to backend: $e');
     }
   }
@@ -73,9 +92,12 @@ class WorkspaceRepository {
         final Map<String, dynamic> data = json.decode(response.body);
         return Workspace.fromJson(data);
       } else {
-        throw Exception('Failed to update workspace. Status code: ${response.statusCode}');
+        throw Exception(_extractErrorMessage(response, 'Failed to update workspace'));
       }
     } catch (e) {
+      if (e is Exception && !e.toString().contains('Failed to connect to backend')) {
+        rethrow;
+      }
       throw Exception('Failed to connect to backend: $e');
     }
   }
@@ -87,9 +109,12 @@ class WorkspaceRepository {
       );
       
       if (response.statusCode != 200 && response.statusCode != 204) {
-        throw Exception('Failed to delete workspace. Status code: ${response.statusCode}');
+        throw Exception(_extractErrorMessage(response, 'Failed to delete workspace'));
       }
     } catch (e) {
+      if (e is Exception && !e.toString().contains('Failed to connect to backend')) {
+        rethrow;
+      }
       throw Exception('Failed to connect to backend: $e');
     }
   }
@@ -112,9 +137,12 @@ class WorkspaceRepository {
         final Map<String, dynamic> data = json.decode(response.body);
         return Resource.fromJson(data);
       } else {
-        throw Exception('Failed to add resource. Status code: ${response.statusCode}');
+        throw Exception(_extractErrorMessage(response, 'Failed to add resource'));
       }
     } catch (e) {
+      if (e is Exception && !e.toString().contains('Failed to connect to backend')) {
+        rethrow;
+      }
       throw Exception('Failed to connect to backend: $e');
     }
   }
@@ -137,9 +165,30 @@ class WorkspaceRepository {
         final Map<String, dynamic> data = json.decode(response.body);
         return Resource.fromJson(data);
       } else {
-        throw Exception('Failed to update resource. Status code: ${response.statusCode}');
+        throw Exception(_extractErrorMessage(response, 'Failed to update resource'));
       }
     } catch (e) {
+      if (e is Exception && !e.toString().contains('Failed to connect to backend')) {
+        rethrow;
+      }
+      throw Exception('Failed to connect to backend: $e');
+    }
+  }
+
+  Future<Map<String, dynamic>> executeWorkspace(String workspaceId) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$_baseUrl/workspaces/$workspaceId/execute'),
+      );
+      if (response.statusCode == 200) {
+        return json.decode(response.body);
+      } else {
+        throw Exception(_extractErrorMessage(response, 'Failed to execute workspace'));
+      }
+    } catch (e) {
+      if (e is Exception && !e.toString().contains('Failed to connect to backend')) {
+        rethrow;
+      }
       throw Exception('Failed to connect to backend: $e');
     }
   }
@@ -185,9 +234,24 @@ class WorkspaceRepository {
       if (response.statusCode == 200) {
         return json.decode(response.body);
       }
-      throw Exception('Failed to register application');
+      throw Exception(_extractErrorMessage(response, 'Failed to register application'));
     } catch (e) {
+      if (e is Exception && !e.toString().contains('Failed to connect to backend')) {
+        rethrow;
+      }
       throw Exception('Failed to connect to backend: $e');
+    }
+  }
+
+  Future<Map<String, dynamic>> getBrowsers() async {
+    try {
+      final response = await http.get(Uri.parse('$_baseUrl/registry/apps/browsers'));
+      if (response.statusCode == 200) {
+        return json.decode(response.body);
+      }
+      return {'browsers': [], 'default_browser': ''};
+    } catch (e) {
+      return {'browsers': [], 'default_browser': ''};
     }
   }
 }

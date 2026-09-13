@@ -191,8 +191,131 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
     });
   }
 
-  void _handleLaunch(Workspace workspace) {
-    _showSnackbar('Launch action for ${workspace.name}: Coming in later steps');
+  Future<void> _handleLaunch(Workspace workspace) async {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        backgroundColor: AegisTheme.surface,
+        content: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(valueColor: AlwaysStoppedAnimation<Color>(AegisTheme.aegisBlue)),
+            const SizedBox(width: 16),
+            Text('Launching ${workspace.name}...', style: const TextStyle(color: AegisTheme.textPrimary)),
+          ],
+        ),
+      ),
+    );
+
+    try {
+      final result = await _repository.executeWorkspace(workspace.id);
+      if (mounted) {
+        Navigator.of(context).pop(); // Dismiss loading dialog
+        _showExecutionResultDialog(result);
+      }
+    } catch (e) {
+      if (mounted) {
+        Navigator.of(context).pop(); // Dismiss loading dialog
+        _showSnackbar('Failed to launch: $e');
+      }
+    }
+  }
+
+  void _showExecutionResultDialog(Map<String, dynamic> result) {
+    final status = result['status'] as String;
+    final isSuccess = status.toLowerCase() == 'success' || status.toLowerCase() == 'ready';
+    final resourceResults = result['resource_results'] as Map<String, dynamic>? ?? {};
+
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AegisTheme.surface,
+        title: Row(
+          children: [
+            Icon(
+              isSuccess ? Icons.check_circle : Icons.error,
+              color: isSuccess ? Colors.green : Colors.redAccent,
+            ),
+            const SizedBox(width: 8),
+            Text(
+              'Workspace: ${isSuccess ? "READY" : "FAILED"}',
+              style: GoogleFonts.lexend(
+                color: AegisTheme.textPrimary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 400,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                result['workspace_name'] ?? 'Workspace',
+                style: const TextStyle(color: AegisTheme.textSecondary, fontSize: 14),
+              ),
+              const SizedBox(height: 16),
+              const Divider(),
+              const SizedBox(height: 8),
+              if (resourceResults.isEmpty)
+                const Text('No resources executed.', style: TextStyle(color: AegisTheme.textSecondary)),
+              ...resourceResults.values.map((res) {
+                final resStatus = res['status'] as String;
+                final resSuccess = resStatus.toLowerCase() == 'success' || resStatus.toLowerCase() == 'ready';
+                final resName = res['resource_name'] ?? 'Unknown Resource';
+                final resMsg = res['message'] ?? '';
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12.0),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        resSuccess ? Icons.check : (resStatus.toLowerCase() == 'skipped' ? Icons.skip_next : Icons.close),
+                        color: resSuccess ? Colors.green : (resStatus.toLowerCase() == 'skipped' ? Colors.grey : Colors.redAccent),
+                        size: 16,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              resName,
+                              style: TextStyle(
+                                color: AegisTheme.textPrimary,
+                                fontWeight: FontWeight.w500,
+                                decoration: resStatus.toLowerCase() == 'skipped' ? TextDecoration.lineThrough : null,
+                              ),
+                            ),
+                            if (resMsg.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                resMsg,
+                                style: const TextStyle(color: AegisTheme.textSecondary, fontSize: 12),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            style: TextButton.styleFrom(foregroundColor: AegisTheme.aegisBlue),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _handleOpenWorkspace(Workspace workspace) async {
