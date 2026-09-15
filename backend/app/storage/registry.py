@@ -27,12 +27,12 @@ class ApplicationRegistry:
             discovered = discover_applications()
             for app in discovered:
                 # Match by ID or exact display name
-                if app.id == app_record.id or app.display_name.lower() == app_record.display_name.lower():
-                    app_record.executable_path = app.executable_path
+                if app.identity.id == app_record.identity.id or app.identity.display_name.lower() == app_record.identity.display_name.lower():
+                    app_record.identity.executable_path = app.identity.executable_path
                     app_record.is_valid = True
                     return True
         except Exception as e:
-            logger.error(f"Failed to recover stale app {app_record.id}: {e}")
+            logger.error(f"Failed to recover stale app {app_record.identity.id}: {e}")
         return False
 
     def _load(self):
@@ -45,18 +45,23 @@ class ApplicationRegistry:
                 
             needs_save = False
             for k, v in data.items():
-                app_record = AppRecord(**v)
+                try:
+                    app_record = AppRecord(**v)
+                except Exception as e:
+                    logger.warning(f"Skipping old registry entry {k}: {e}")
+                    needs_save = True
+                    continue
                 
                 # Check if it's still valid
-                if not validate_application_path(app_record.executable_path):
+                if not validate_application_path(app_record.identity.executable_path):
                     if self._recover_stale_app(app_record):
                         needs_save = True
+                        self._apps[k] = app_record
                     else:
-                        app_record.is_valid = False
+                        needs_save = True # Needs save because we are omitting this invalid app
                 else:
                     app_record.is_valid = True
-                    
-                self._apps[k] = app_record
+                    self._apps[k] = app_record
                 
             if needs_save:
                 self._save()
@@ -78,14 +83,19 @@ class ApplicationRegistry:
     def get_all(self) -> List[AppRecord]:
         """Returns all registered applications."""
         needs_save = False
-        for app in self._apps.values():
-             if not validate_application_path(app.executable_path):
+        invalid_keys = []
+        for k, app in self._apps.items():
+             if not validate_application_path(app.identity.executable_path):
                  if self._recover_stale_app(app):
                      needs_save = True
                  else:
-                     app.is_valid = False
+                     invalid_keys.append(k)
              else:
                  app.is_valid = True
+                 
+        for k in invalid_keys:
+            del self._apps[k]
+            needs_save = True
         
         if needs_save:
             self._save()
@@ -96,11 +106,13 @@ class ApplicationRegistry:
         """Gets a specific application by ID."""
         app = self._apps.get(app_id)
         if app:
-             if not validate_application_path(app.executable_path):
+             if not validate_application_path(app.identity.executable_path):
                  if self._recover_stale_app(app):
                      self._save()
                  else:
-                     app.is_valid = False
+                     del self._apps[app_id]
+                     self._save()
+                     return None
              else:
                  app.is_valid = True
         return app
@@ -110,11 +122,11 @@ class ApplicationRegistry:
         Registers or updates an application record.
         Must be valid to be registered.
         """
-        if not validate_application_path(app_record.executable_path):
-            raise ValueError(f"Executable path is invalid or inaccessible: {app_record.executable_path}")
+        if not validate_application_path(app_record.identity.executable_path):
+            raise ValueError(f"Executable path is invalid or inaccessible: {app_record.identity.executable_path}")
             
         app_record.is_valid = True
-        self._apps[app_record.id] = app_record
+        self._apps[app_record.identity.id] = app_record
         self._save()
         return app_record
 

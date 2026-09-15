@@ -89,6 +89,7 @@ async def create_workspace(req: CreateWorkspaceRequest):
 class EditWorkspaceRequest(BaseModel):
     name: str = Field(..., min_length=1)
     description: str = ""
+    resources: list[dict] | None = None
 
 @router.put("/{workspace_id}")
 async def update_workspace(workspace_id: str, req: EditWorkspaceRequest):
@@ -108,6 +109,34 @@ async def update_workspace(workspace_id: str, req: EditWorkspaceRequest):
         target_ws.metadata["description"] = req.description.strip()
     elif "description" in target_ws.metadata:
         del target_ws.metadata["description"]
+        
+    if req.resources is not None:
+        new_resources = []
+        for r_data in req.resources:
+            res_id = r_data.get("id")
+            try:
+                res_uuid = uuid.UUID(str(res_id))
+            except (ValueError, TypeError):
+                res_uuid = uuid.uuid4()
+                
+            try:
+                desired_state_enum = DesiredState(str(r_data.get("desired_state", "")).strip())
+            except ValueError:
+                raise HTTPException(status_code=400, detail=f"Invalid desired state: {r_data.get('desired_state')}")
+                
+            try:
+                new_resources.append(Resource(
+                    id=res_uuid,
+                    name=str(r_data.get("name", "")).strip(),
+                    resource_type=str(r_data.get("resource_type", "")).strip(),
+                    provider_type=str(r_data.get("provider_type", "intent")).strip(),
+                    desired_state=desired_state_enum,
+                    config=r_data.get("config", {})
+                ))
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e))
+                
+        target_ws.resources = new_resources
         
     # Save back to the exact same file
     try:

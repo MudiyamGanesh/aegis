@@ -53,14 +53,14 @@ class IntentResolver:
                     from app.discovery.application import discover_applications
                     for d_app in discover_applications():
                         # If the old app_id is a substring or vice versa (e.g. microsoft.visualstudiocode vs visual-studio-code)
-                        if app_id.replace('.', '').replace('-', '') in d_app.id.replace('-', '') or d_app.id.replace('-', '') in app_id.replace('.', '').replace('-', ''):
+                        if app_id.replace('.', '').replace('-', '') in d_app.identity.id.replace('-', '') or d_app.identity.id.replace('-', '') in app_id.replace('.', '').replace('-', ''):
                             app_record = d_app
                             app_registry.register(d_app)
                             break
                             
                 if app_record and app_record.is_valid:
-                    executable = app_record.executable_path
-                    config["display_name"] = app_record.display_name
+                    executable = app_record.identity.executable_path
+                    config["display_name"] = app_record.identity.display_name
             
             # Fallback to app_path if app_id wasn't found/valid, but we really want an executable.
             if not executable and app_path:
@@ -70,8 +70,29 @@ class IntentResolver:
                 raise ValueError(f"Application intent missing valid app_id or app_path for resource {res.id}")
                 
             args = []
+            command_line = None
             if project_path:
-                args.append(project_path.strip('"'))
+                project_path_clean = project_path.strip('"')
+                args.append(project_path_clean)
+                
+                if app_record:
+                    import os
+                    import re
+                    is_folder = False
+                    if os.path.exists(project_path_clean):
+                        is_folder = os.path.isdir(project_path_clean)
+                        
+                    template = None
+                    if is_folder and app_record.capabilities.folder_template:
+                        template = app_record.capabilities.folder_template
+                    elif not is_folder and app_record.capabilities.file_template:
+                        template = app_record.capabilities.file_template
+                        
+                    if template:
+                        # Windows command templates use %1, %V, %L, or %W for the path
+                        command_line = re.sub(r'(?i)%[1vlw]', f'"{project_path_clean}"', template)
+                        # If the template already wrapped it in quotes, fix the double quotes
+                        command_line = command_line.replace('""', '"')
                 
             if executable.startswith("shell:AppsFolder") and args:
                 # Arguments cannot be passed to shell:AppsFolder. Try to find the absolute path.
@@ -79,9 +100,9 @@ class IntentResolver:
                 if app_record:
                     from app.discovery.application import discover_applications
                     for d_app in discover_applications():
-                        if not d_app.executable_path.startswith("shell:AppsFolder"):
-                            if d_app.id == app_record.id or d_app.display_name.lower() == app_record.display_name.lower():
-                                executable = d_app.executable_path
+                        if not d_app.identity.executable_path.startswith("shell:AppsFolder"):
+                            if d_app.identity.id == app_record.identity.id or d_app.identity.display_name.lower() == app_record.identity.display_name.lower():
+                                executable = d_app.identity.executable_path
                                 found_absolute = True
                                 break
                 
@@ -101,6 +122,8 @@ class IntentResolver:
                 provider_type = "generic_application"
                 config["executable"] = executable
                 config["args"] = args
+                if command_line:
+                    config["command_line"] = command_line
                 desired_state = DesiredState.RUNNING
                 
         elif intent in ("website", "browser_website"):

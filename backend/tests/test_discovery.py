@@ -31,11 +31,13 @@ def test_discovery_non_windows(mock_system):
 
 @patch("app.discovery.application.platform.system")
 @patch("app.discovery.application.os.path.exists")
+@patch("app.discovery.application.os.path.isfile")
 @patch("app.discovery.application._get_uninstall_records")
 @patch("app.discovery.application._get_start_apps")
-def test_discovery_windows(mock_get_start_apps, mock_get_uninstall, mock_exists, mock_system):
+def test_discovery_windows(mock_get_start_apps, mock_get_uninstall, mock_isfile, mock_exists, mock_system):
     mock_system.return_value = "Windows"
     mock_exists.return_value = True  # Pretend all paths exist
+    mock_isfile.return_value = True
     
     # Mock uninstall records
     mock_get_uninstall.return_value = [
@@ -81,30 +83,79 @@ def test_discovery_windows(mock_get_start_apps, mock_get_uninstall, mock_exists,
     assert len(apps) == 5
     
     # Order should be alphabetical by display name
-    assert apps[0].display_name == "Android Studio"
-    assert apps[0].app_type == "desktop"
-    assert apps[0].executable_path == "C:\\Program Files\\Android\\Android Studio\\bin\\studio64.exe"
+    assert apps[0].identity.display_name == "Android Studio"
+    assert apps[0].identity.app_type == "desktop"
+    assert apps[0].identity.executable_path == "C:\\Program Files\\Android\\Android Studio\\bin\\studio64.exe"
     
-    assert apps[1].display_name == "Calculator"
-    assert apps[1].app_type == "packaged"
-    assert apps[1].executable_path == "shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
+    assert apps[1].identity.display_name == "Calculator"
+    assert apps[1].identity.app_type == "packaged"
+    assert apps[1].identity.executable_path == "shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
     
-    assert apps[2].display_name == "Google Calendar"
-    assert apps[2].app_type == "pwa"
-    assert apps[2].executable_path == "shell:AppsFolder\\Chrome._crx_kjbdgfilnfpgamdcdgpehopbep"
+    assert apps[2].identity.display_name == "Google Calendar"
+    assert apps[2].identity.app_type == "pwa"
+    assert apps[2].identity.executable_path == "shell:AppsFolder\\Chrome._crx_kjbdgfilnfpgamdcdgpehopbep"
     
-    assert apps[3].display_name == "Google Chrome"
-    assert apps[3].app_type == "desktop"
-    assert apps[3].source == "start_menu"
-    assert apps[3].executable_path == "C:\\Program Files\\Google\\Chrome\\chrome.exe"
+    assert apps[3].identity.display_name == "Google Chrome"
+    assert apps[3].identity.app_type == "desktop"
+    assert apps[3].evidence[0].source == "start_menu"
+    assert apps[3].identity.executable_path == "C:\\Program Files\\Google\\Chrome\\chrome.exe"
     
-    assert apps[4].display_name == "Microsoft Visual Studio Code"
-    assert apps[4].app_type == "desktop"
-    assert apps[4].publisher == "Microsoft Corporation"
+    assert apps[4].identity.display_name == "Microsoft Visual Studio Code"
+    assert apps[4].identity.app_type == "desktop"
+    assert apps[4].identity.publisher == "Microsoft Corporation"
     
     # Clean up
     del sys.modules['winreg']
 
 def test_validate_application_path_shell():
     assert validate_application_path("shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App")
+
+@patch("app.discovery.application.platform.system")
+@patch("app.discovery.application.os.path.exists")
+@patch("app.discovery.application.os.path.isfile")
+@patch("app.discovery.application.os.path.isabs")
+@patch("app.discovery.application._get_uninstall_records")
+@patch("app.discovery.application._get_start_apps")
+def test_discovery_filters_auxiliary_and_drives(mock_get_start_apps, mock_get_uninstall, mock_isabs, mock_isfile, mock_exists, mock_system):
+    mock_system.return_value = "Windows"
+    mock_exists.return_value = True  # All paths exist
+    
+    # Custom isfile logic: Everything is a file EXCEPT drives/folders
+    def fake_isfile(path):
+        if path == "D:\\": return False
+        if path == "C:\\Program Files\\SomeApp\\": return False
+        return True
+    mock_isfile.side_effect = fake_isfile
+    
+    # Custom isabs logic
+    def fake_isabs(path):
+        if path.startswith("shell:"): return False
+        return True
+    mock_isabs.side_effect = fake_isabs
+    
+    mock_get_uninstall.return_value = []
+    
+    mock_get_start_apps.return_value = [
+        {"Name": "Node.js documentation", "AppID": "C:\\Program Files\\Nodejs\\doc.pdf"},
+        {"Name": "Node.js website", "AppID": "C:\\Program Files\\Nodejs\\web.url"},
+        {"Name": "FAQ", "AppID": "C:\\App\\faq.txt"},
+        {"Name": "New Volume (D)", "AppID": "D:\\"},
+        {"Name": "Tools for Desktop Apps", "AppID": "C:\\App\\tools.exe"},
+        {"Name": "Legitimate App", "AppID": "C:\\App\\app.exe"},
+        {"Name": "Legitimate Package", "AppID": "Microsoft.Legit_8wekyb3d8bbwe!App"}
+    ]
+    
+    # No winreg mock needed since we only test Start Apps
+    import sys
+    mock_winreg = MagicMock()
+    sys.modules['winreg'] = mock_winreg
+    mock_winreg.OpenKey.side_effect = OSError()
+    
+    apps = discover_applications()
+    
+    assert len(apps) == 2
+    assert apps[0].identity.display_name == "Legitimate App"
+    assert apps[1].identity.display_name == "Legitimate Package"
+    
+    del sys.modules['winreg']
 

@@ -77,15 +77,28 @@ class WorkspaceRepository {
     }
   }
 
-  Future<Workspace> updateWorkspace(String id, String name, String description) async {
+  Future<Workspace> updateWorkspace(String id, String name, String description, [List<Resource>? resources]) async {
     try {
+      final Map<String, dynamic> body = {
+        'name': name,
+        'description': description,
+      };
+      
+      if (resources != null) {
+        body['resources'] = resources.map((r) => {
+          'id': r.id,
+          'name': r.name,
+          'resource_type': r.resourceType,
+          'provider_type': r.providerType,
+          'desired_state': r.desiredState,
+          'config': r.config,
+        }).toList();
+      }
+
       final response = await http.put(
         Uri.parse('$_baseUrl/workspaces/$id'),
         headers: {'Content-Type': 'application/json'},
-        body: json.encode({
-          'name': name,
-          'description': description,
-        }),
+        body: json.encode(body),
       );
       
       if (response.statusCode == 200) {

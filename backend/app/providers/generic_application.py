@@ -97,34 +97,87 @@ class GenericApplicationProvider(BaseProvider):
         if not isinstance(args, list):
             raise ValueError(f"'args' must be a list for resource {resource.id}")
 
+    def _verify_window_titles(self, executable: str, project_path: str) -> bool:
+        import ctypes
+        import os
+        
+        titles = []
+        EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        def callback(hwnd, lParam):
+            if ctypes.windll.user32.IsWindowVisible(hwnd):
+                length = ctypes.windll.user32.GetWindowTextLengthW(hwnd)
+                if length > 0:
+                    buff = ctypes.create_unicode_buffer(length + 1)
+                    ctypes.windll.user32.GetWindowTextW(hwnd, buff, length + 1)
+                    titles.append(buff.value)
+            return True
+        ctypes.windll.user32.EnumWindows(EnumWindowsProc(callback), 0)
+        
+        app_base = os.path.splitext(os.path.basename(executable))[0].lower()
+        project_name = os.path.basename(project_path.strip('"')).lower()
+        
+        for t in titles:
+            t_lower = t.lower()
+            if project_name in t_lower and app_base in t_lower:
+                return True
+                
+        return False
+
     async def detect(self, resource: Resource) -> str:
-        """Detects if the process is running."""
+        """Detects if the process is running and verifies the target."""
+        executable = resource.config.get("executable")
+        args = resource.config.get("args", [])
+        project_path = args[0] if args else None
+        
+        # 1. Check if the exact process we launched is still running
         process = self._get_running_process(resource)
         if process:
             try:
                 if process.is_running() and process.status() != psutil.STATUS_ZOMBIE:
+                    # If the tracked launcher is still alive, we trust it's running
                     return CurrentState.RUNNING.value
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
+                
+        # 2. Verify via command lines of all matching executables (for single-instance apps where launcher died)
+        if executable and project_path:
+            import os
+            expected_norm = os.path.normcase(os.path.normpath(executable))
+            try:
+                for proc in psutil.process_iter(['exe', 'cmdline']):
+                    try:
+                        proc_exe = proc.info.get('exe')
+                        if proc_exe and os.path.normcase(os.path.normpath(proc_exe)) == expected_norm:
+                            cmdline = proc.info.get('cmdline') or []
+                            for arg in cmdline:
+                                if project_path in arg:
+                                    return CurrentState.RUNNING.value
+                    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                        continue
+            except Exception:
+                pass
+                
+        # 3. Verify via Window Titles (for single-instance apps that hide cmdline)
+        if executable and project_path:
+            if self._verify_window_titles(executable, project_path):
+                return CurrentState.RUNNING.value
         
-        # If tracking file exists but process is gone, clean it up
+        # 4. If we launched it recently (tracking file exists) but cannot verify, return READY
+        # This honestly represents "dispatched but unverified" to prevent infinite retries.
         tracking_file = self._get_tracking_file(str(resource.id))
         if tracking_file.exists():
-            try:
-                tracking_file.unlink()
-            except OSError:
-                pass
+            return CurrentState.READY.value
                 
         return CurrentState.STOPPED.value
 
     async def reconcile(self, resource: Resource, current_state: str) -> bool:
         """
         Reconciliation decision.
-        If desired is RUNNING, and current is not RUNNING, action required.
+        If desired is RUNNING, and current is not RUNNING or READY, action required.
         If desired is STOPPED/ABSENT, and current is RUNNING, action required.
         """
         if resource.desired_state == DesiredState.RUNNING:
-            return current_state != CurrentState.RUNNING.value
+            return current_state not in (CurrentState.RUNNING.value, CurrentState.READY.value)
         elif resource.desired_state in (DesiredState.STOPPED, DesiredState.ABSENT):
             return current_state == CurrentState.RUNNING.value
         
@@ -135,8 +188,12 @@ class GenericApplicationProvider(BaseProvider):
         """Launches the application."""
         executable = resource.config["executable"]
         args = resource.config.get("args", [])
+        command_line = resource.config.get("command_line")
         
-        command = [executable] + args
+        if command_line:
+            command = command_line
+        else:
+            command = [executable] + args
 
         # Use CREATE_NEW_CONSOLE on Windows so the application is visible
         creationflags = 0
@@ -172,7 +229,7 @@ class GenericApplicationProvider(BaseProvider):
         current_state = await self.detect(resource)
         
         if resource.desired_state == DesiredState.RUNNING:
-            return current_state == CurrentState.RUNNING.value
+            return current_state in (CurrentState.RUNNING.value, CurrentState.READY.value)
         elif resource.desired_state in (DesiredState.STOPPED, DesiredState.ABSENT):
             return current_state != CurrentState.RUNNING.value
             

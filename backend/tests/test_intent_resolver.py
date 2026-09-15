@@ -7,6 +7,7 @@ from app.domain.state import DesiredState
 from app.storage.registry import app_registry
 import uuid
 import os
+from app.domain.application import ApplicationIdentity, ApplicationClassification, ApplicationArchitecture, DiscoveryEvidence
 
 @pytest.fixture(autouse=True)
 def mock_storage_env(monkeypatch, tmp_path):
@@ -32,11 +33,15 @@ def test_intent_resolver_legacy_app_recovery():
     """Test that a legacy workspace with app_id like 'microsoft.visualstudiocode' can be recovered."""
     # We simulate a registry with the canonical ID
     canonical_record = AppRecord(
-        id="visual-studio-code",
-        display_name="Visual Studio Code",
-        app_type="desktop",
-        executable_path="C:\\Test\\Code.exe",
-        source="app_paths"
+        identity=ApplicationIdentity(
+            id="visual-studio-code",
+            display_name="Visual Studio Code",
+            app_type="desktop",
+            executable_path="C:\\Test\\Code.exe"
+        ),
+        classification=ApplicationClassification.USER_APPLICATION,
+        architecture=ApplicationArchitecture.UNKNOWN,
+        evidence=[DiscoveryEvidence(source="app_paths", type="app_paths", value="C:\\Test\\Code.exe", reliability=1.0)]
     )
     app_registry.register(canonical_record)
     
@@ -79,11 +84,15 @@ def test_app_project_does_not_use_explorer():
     """Test that Application + Project does not fallback to explorer if absolute path is found."""
     # Register the app
     canonical_record = AppRecord(
-        id="my-app",
-        display_name="My App",
-        app_type="desktop",
-        executable_path="C:\\App\\MyApp.exe",
-        source="manual"
+        identity=ApplicationIdentity(
+            id="my-app",
+            display_name="My App",
+            app_type="desktop",
+            executable_path="C:\\App\\MyApp.exe"
+        ),
+        classification=ApplicationClassification.USER_APPLICATION,
+        architecture=ApplicationArchitecture.UNKNOWN,
+        evidence=[DiscoveryEvidence(source="manual", type="manual", value="C:\\App\\MyApp.exe", reliability=1.0)]
     )
     app_registry.register(canonical_record)
     
@@ -109,11 +118,15 @@ def test_app_only_retains_appsfolder_fallback():
     """Test that Application (without Project) still uses AppsFolder via explorer if it is an AppsFolder app."""
     # Register a purely UWP app
     uwp_record = AppRecord(
-        id="calculator",
-        display_name="Calculator",
-        app_type="packaged",
-        executable_path="shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
-        source="start_menu"
+        identity=ApplicationIdentity(
+            id="calculator",
+            display_name="Calculator",
+            app_type="packaged",
+            executable_path="shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
+        ),
+        classification=ApplicationClassification.USER_APPLICATION,
+        architecture=ApplicationArchitecture.UNKNOWN,
+        evidence=[DiscoveryEvidence(source="start_menu", type="shortcut", value="shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", reliability=1.0)]
     )
     app_registry.register(uwp_record)
     
@@ -137,11 +150,15 @@ def test_app_project_rejects_appsfolder_without_absolute():
     """Test that Application + Project throws ValueError if absolute path cannot be found."""
     # Register a purely UWP app
     uwp_record = AppRecord(
-        id="camera",
-        display_name="Camera",
-        app_type="packaged",
-        executable_path="shell:AppsFolder\\Microsoft.WindowsCamera_8wekyb3d8bbwe!App",
-        source="start_menu"
+        identity=ApplicationIdentity(
+            id="camera",
+            display_name="Camera",
+            app_type="packaged",
+            executable_path="shell:AppsFolder\\Microsoft.WindowsCamera_8wekyb3d8bbwe!App"
+        ),
+        classification=ApplicationClassification.USER_APPLICATION,
+        architecture=ApplicationArchitecture.UNKNOWN,
+        evidence=[DiscoveryEvidence(source="start_menu", type="shortcut", value="shell:AppsFolder\\Microsoft.WindowsCamera_8wekyb3d8bbwe!App", reliability=1.0)]
     )
     app_registry.register(uwp_record)
     
@@ -164,18 +181,26 @@ def test_app_project_rejects_appsfolder_without_absolute():
 def test_another_app_cannot_satisfy_resource():
     """Verify that if 'Visual Studio Code' is selected, Android Studio is not launched."""
     vs_code = AppRecord(
-        id="visual-studio-code",
-        display_name="Visual Studio Code",
-        app_type="desktop",
-        executable_path="C:\\VSCode\\Code.exe",
-        source="app_paths"
+        identity=ApplicationIdentity(
+            id="visual-studio-code",
+            display_name="Visual Studio Code",
+            app_type="desktop",
+            executable_path="C:\\VSCode\\Code.exe"
+        ),
+        classification=ApplicationClassification.USER_APPLICATION,
+        architecture=ApplicationArchitecture.UNKNOWN,
+        evidence=[DiscoveryEvidence(source="app_paths", type="app_paths", value="C:\\VSCode\\Code.exe", reliability=1.0)]
     )
     android_studio = AppRecord(
-        id="android-studio",
-        display_name="Android Studio",
-        app_type="desktop",
-        executable_path="C:\\AndroidStudio\\studio64.exe",
-        source="app_paths"
+        identity=ApplicationIdentity(
+            id="android-studio",
+            display_name="Android Studio",
+            app_type="desktop",
+            executable_path="C:\\AndroidStudio\\studio64.exe"
+        ),
+        classification=ApplicationClassification.USER_APPLICATION,
+        architecture=ApplicationArchitecture.UNKNOWN,
+        evidence=[DiscoveryEvidence(source="app_paths", type="app_paths", value="C:\\AndroidStudio\\studio64.exe", reliability=1.0)]
     )
     app_registry.register(vs_code)
     app_registry.register(android_studio)
