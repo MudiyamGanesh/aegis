@@ -142,16 +142,47 @@ class ExecutionOrchestrator:
             # 3. Detect current state
             await self._emit_event("RESOURCE_DETECTING", {"resource_id": str(resource.id), "resource_name": resource.name})
             current_state = await self._detector.detect_state(resource)
+            context_state = await self._detector.detect_context_state(resource)
             
             # 4. Produce reconciliation decision
-            recon = StateReconciler.decide(current_state, resource.desired_state)
+            recon = StateReconciler.decide(
+                current=current_state,
+                desired=resource.desired_state,
+                context_state=context_state,
+                resource=resource
+            )
             
-            # 5. Execute provider action ONCE if required
+            # 5. Execute provider action ONCE if required and safe
             if recon.needs_action:
-                await self._emit_event("RESOURCE_EXECUTING", {"resource_id": str(resource.id), "resource_name": resource.name})
-                await provider.execute(resource)
+                if recon.can_execute:
+                    await self._emit_event("RESOURCE_EXECUTING", {"resource_id": str(resource.id), "resource_name": resource.name})
+                    await provider.execute(resource)
+                else:
+                    reason = recon.reason or "Context runtime identity is unverified/unknown; execution blocked for safety."
+                    await self._emit_event("RESOURCE_EXECUTION_BLOCKED", {
+                        "resource_id": str(resource.id),
+                        "resource_name": resource.name,
+                        "reason": reason
+                    })
+                    await self._emit_event("RESOURCE_FAILED", {
+                        "resource_id": str(resource.id),
+                        "resource_name": resource.name,
+                        "reason": reason
+                    })
+                    return ResourceExecutionResult(
+                        resource_id=resource.id,
+                        resource_name=resource.name,
+                        status=ResourceExecutionStatus.FAILED,
+                        required=resource.required,
+                        message=f"Execution blocked: {reason}",
+                        elapsed_seconds=self._time_fn() - start_time
+                    )
             else:
-                await self._emit_event("RESOURCE_SKIPPED_EXECUTION", {"resource_id": str(resource.id), "resource_name": resource.name, "reason": "Already satisfied"})
+                await self._emit_event("RESOURCE_SKIPPED_EXECUTION", {
+                    "resource_id": str(resource.id),
+                    "resource_name": resource.name,
+                    "reason": recon.reason or "Already satisfied"
+                })
             
             # 6. Verification polling loop
             while True:

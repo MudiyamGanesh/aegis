@@ -4,6 +4,9 @@ import '../../core/theme.dart';
 import 'models/workspace_models.dart';
 import 'repository/workspace_repository.dart';
 import 'resource_builder_screen.dart';
+import 'workspace_editor_screen.dart';
+import '../window/aegis_window_frame.dart';
+import '../window/aegis_window_service.dart';
 
 class WorkspaceDetailsScreen extends StatefulWidget {
   final String workspaceId;
@@ -49,36 +52,49 @@ class _WorkspaceDetailsScreenState extends State<WorkspaceDetailsScreen> {
     }
   }
 
-  Future<void> _handleAddResource() async {
-    final result = await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (context) => ResourceBuilderScreen(workspaceId: widget.workspaceId),
-      ),
+  Future<void> _handleEditWorkspace() async {
+    if (_workspace == null) return;
+    await AegisWindowService.instance.openManagementRoute(
+      context,
+      WorkspaceEditorScreen(workspace: _workspace),
     );
-    if (result == true) {
+    if (mounted) {
       _loadWorkspace();
     }
   }
 
+  Future<void> _handleAddResource() async {
+    await _handleEditWorkspace();
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _buildTopArea(),
-            const Divider(),
-            if (_isLoading)
-              const Expanded(child: Center(child: CircularProgressIndicator()))
-            else if (_hasError)
-              Expanded(child: _buildErrorState())
-            else
-              Expanded(child: _buildContent()),
-          ],
+    return AegisWindowFrame(
+      title: 'Workspace',
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, result) async {
+          if (didPop) return;
+          await AegisWindowService.instance.popToLauncher(context);
+        },
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          body: SafeArea(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildTopArea(),
+              if (_isLoading)
+                const Expanded(child: Center(child: CircularProgressIndicator()))
+              else if (_hasError)
+                Expanded(child: _buildErrorState())
+              else
+                Expanded(child: _buildContent()),
+            ],
+          ),
         ),
       ),
-    );
+    ));
   }
 
   Widget _buildTopArea() {
@@ -88,7 +104,7 @@ class _WorkspaceDetailsScreenState extends State<WorkspaceDetailsScreen> {
         children: [
           IconButton(
             icon: const Icon(Icons.arrow_back, color: AegisTheme.textSecondary),
-            onPressed: () => Navigator.of(context).pop(),
+            onPressed: () => AegisWindowService.instance.popToLauncher(context),
             splashRadius: 24,
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(),
@@ -131,7 +147,16 @@ class _WorkspaceDetailsScreenState extends State<WorkspaceDetailsScreen> {
               ],
             ),
           ),
-          if (_workspace != null)
+          if (_workspace != null) ...[
+            TextButton.icon(
+              onPressed: _handleEditWorkspace,
+              icon: const Icon(Icons.edit_outlined, size: 16),
+              label: const Text('Edit'),
+              style: TextButton.styleFrom(
+                foregroundColor: AegisTheme.textSecondary,
+              ),
+            ),
+            const SizedBox(width: 8),
             TextButton.icon(
               onPressed: _handleAddResource,
               icon: const Icon(Icons.add, size: 18),
@@ -140,6 +165,7 @@ class _WorkspaceDetailsScreenState extends State<WorkspaceDetailsScreen> {
                 foregroundColor: AegisTheme.aegisBlue,
               ),
             ),
+          ],
         ],
       ),
     );

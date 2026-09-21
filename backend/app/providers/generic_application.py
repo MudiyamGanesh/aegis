@@ -97,73 +97,120 @@ class GenericApplicationProvider(BaseProvider):
         if not isinstance(args, list):
             raise ValueError(f"'args' must be a list for resource {resource.id}")
 
-    def _verify_window_titles(self, executable: str, project_path: str) -> bool:
-        import ctypes
-        import os
-        
-        titles = []
-        EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
-        def callback(hwnd, lParam):
-            if ctypes.windll.user32.IsWindowVisible(hwnd):
-                length = ctypes.windll.user32.GetWindowTextLengthW(hwnd)
-                if length > 0:
-                    buff = ctypes.create_unicode_buffer(length + 1)
-                    ctypes.windll.user32.GetWindowTextW(hwnd, buff, length + 1)
-                    titles.append(buff.value)
-            return True
-        ctypes.windll.user32.EnumWindows(EnumWindowsProc(callback), 0)
-        
-        app_base = os.path.splitext(os.path.basename(executable))[0].lower()
-        project_name = os.path.basename(project_path.strip('"')).lower()
-        
-        for t in titles:
-            t_lower = t.lower()
-            if project_name in t_lower and app_base in t_lower:
-                return True
-                
-        return False
+    def _verify_window_titles(self, executable: str, context_target: str) -> bool:
+        from app.domain.context import Context
+        from app.state.runtime_identity import RuntimeIdentityDetector, ContextRuntimeStatus
+        detector = RuntimeIdentityDetector()
+        context = Context.from_legacy({"project_path": context_target})
+        state = detector.evaluate_runtime_state(executable, context)
+        return state.status == ContextRuntimeStatus.CONTEXT_MATCH
 
-    async def detect(self, resource: Resource) -> str:
-        """Detects if the process is running and verifies the target."""
+    async def detect_context_state(self, resource: Resource) -> Optional["ContextRuntimeState"]:
+        """Detects the ContextRuntimeState using live process and window title inspection."""
+        from app.domain.context import Context
+        from app.state.runtime_identity import RuntimeIdentityDetector, ContextRuntimeState
+
+        context = resource.get_context()
+        if not context and resource.config.get("project_path"):
+            context = Context.from_legacy(resource.config)
+        if not context:
+            return None
+
         executable = resource.config.get("executable")
-        args = resource.config.get("args", [])
-        project_path = args[0] if args else None
-        
-        # 1. Check if the exact process we launched is still running
+        if not executable:
+            return None
+
         process = self._get_running_process(resource)
+        tracked_proc_info = None
         if process:
             try:
                 if process.is_running() and process.status() != psutil.STATUS_ZOMBIE:
-                    # If the tracked launcher is still alive, we trust it's running
-                    return CurrentState.RUNNING.value
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    p_name = process.name() if callable(getattr(process, "name", None)) else getattr(process, "name", "")
+                    p_exe = process.exe() if callable(getattr(process, "exe", None)) else (getattr(process, "info", {}).get("exe") or "")
+                    p_cmd = process.cmdline() if callable(getattr(process, "cmdline", None)) else getattr(process, "cmdline", [])
+                    tracked_proc_info = {
+                        "pid": getattr(process, "pid", None),
+                        "name": p_name,
+                        "exe": p_exe,
+                        "cmdline": p_cmd
+                    }
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, AttributeError):
                 pass
-                
-        # 2. Verify via command lines of all matching executables (for single-instance apps where launcher died)
-        if executable and project_path:
-            import os
-            expected_norm = os.path.normcase(os.path.normpath(executable))
-            try:
-                for proc in psutil.process_iter(['exe', 'cmdline']):
-                    try:
-                        proc_exe = proc.info.get('exe')
-                        if proc_exe and os.path.normcase(os.path.normpath(proc_exe)) == expected_norm:
-                            cmdline = proc.info.get('cmdline') or []
-                            for arg in cmdline:
-                                if project_path in arg:
-                                    return CurrentState.RUNNING.value
-                    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
-                        continue
-            except Exception:
-                pass
-                
-        # 3. Verify via Window Titles (for single-instance apps that hide cmdline)
-        if executable and project_path:
-            if self._verify_window_titles(executable, project_path):
-                return CurrentState.RUNNING.value
+
+        extra = [tracked_proc_info] if tracked_proc_info else None
+        detector = getattr(self, "_runtime_detector", None) or RuntimeIdentityDetector()
+        return detector.evaluate_runtime_state(executable, context, extra_processes=extra)
+
+    async def detect(self, resource: Resource) -> str:
+        """Detects if the process is running and verifies the context."""
+        executable = resource.config.get("executable")
+        args = resource.config.get("args", [])
         
-        # 4. If we launched it recently (tracking file exists) but cannot verify, return READY
-        # This honestly represents "dispatched but unverified" to prevent infinite retries.
+        from app.domain.context import Context
+        from app.state.runtime_identity import RuntimeIdentityDetector, ContextRuntimeStatus
+        
+        context = resource.get_context()
+        if not context and resource.config.get("project_path"):
+            context = Context.from_legacy(resource.config)
+        
+        # 1. Check if the exact process we launched is still running
+        process = self._get_running_process(resource)
+        process_alive = False
+        tracked_proc_info = None
+        if process:
+            try:
+                if process.is_running() and process.status() != psutil.STATUS_ZOMBIE:
+                    process_alive = True
+                    try:
+                        p_name = process.name() if callable(getattr(process, "name", None)) else getattr(process, "name", "")
+                        p_exe = process.exe() if callable(getattr(process, "exe", None)) else (getattr(process, "info", {}).get("exe") or "")
+                        p_cmd = process.cmdline() if callable(getattr(process, "cmdline", None)) else getattr(process, "cmdline", [])
+                        tracked_proc_info = {
+                            "pid": getattr(process, "pid", None),
+                            "name": p_name,
+                            "exe": p_exe,
+                            "cmdline": p_cmd
+                        }
+                    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, AttributeError):
+                        pass
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                process = None
+                
+        # 2. Application-only behavior: for resources without a Context,
+        # a valid running tracked process establishes RUNNING.
+        if context is None:
+            if process_alive:
+                return CurrentState.RUNNING.value
+            if executable:
+                detector = RuntimeIdentityDetector()
+                extra = [tracked_proc_info] if tracked_proc_info else None
+                runtime_state = detector.evaluate_runtime_state(executable, context=None, extra_processes=extra)
+                if runtime_state.status == ContextRuntimeStatus.CONTEXT_MATCH:
+                    return CurrentState.RUNNING.value
+            tracking_file = self._get_tracking_file(str(resource.id))
+            if tracking_file.exists():
+                return CurrentState.READY.value
+            return CurrentState.STOPPED.value
+
+        # 3. Context-aware resources: tracked process must NOT establish RUNNING solely
+        # because its tracked PID is alive. Must still be verified against RuntimeIdentityDetector.
+        runtime_state = await self.detect_context_state(resource)
+        if runtime_state is not None:
+            if runtime_state.status == ContextRuntimeStatus.CONTEXT_MATCH:
+                return CurrentState.RUNNING.value
+            elif runtime_state.status == ContextRuntimeStatus.DIFFERENT_CONTEXT:
+                return CurrentState.STOPPED.value
+            elif runtime_state.status == ContextRuntimeStatus.CONTEXT_UNKNOWN:
+                # UNKNOWN must remain UNKNOWN; never convert it into a match!
+                if process_alive:
+                    return CurrentState.READY.value
+                tracking_file = self._get_tracking_file(str(resource.id))
+                if tracking_file.exists():
+                    return CurrentState.READY.value
+                return CurrentState.STOPPED.value
+            elif runtime_state.status == ContextRuntimeStatus.APP_NOT_RUNNING:
+                return CurrentState.STOPPED.value
+
         tracking_file = self._get_tracking_file(str(resource.id))
         if tracking_file.exists():
             return CurrentState.READY.value
@@ -173,9 +220,25 @@ class GenericApplicationProvider(BaseProvider):
     async def reconcile(self, resource: Resource, current_state: str) -> bool:
         """
         Reconciliation decision.
-        If desired is RUNNING, and current is not RUNNING or READY, action required.
-        If desired is STOPPED/ABSENT, and current is RUNNING, action required.
+        Returns True if execution is required to reach the desired state.
+        Returns False if already satisfied.
         """
+        context = resource.get_context()
+        if not context and resource.config.get("project_path"):
+            from app.domain.context import Context
+            context = Context.from_legacy(resource.config)
+
+        # 1. Context-aware reconciliation
+        if context is not None:
+            if resource.desired_state == DesiredState.RUNNING:
+                # An Application + Context resource is satisfied ONLY when
+                # its configured Context is confirmed active (CONTEXT_MATCH -> RUNNING).
+                # READY (unknown), STOPPED (different context or not running) require action.
+                return current_state != CurrentState.RUNNING.value
+            elif resource.desired_state in (DesiredState.STOPPED, DesiredState.ABSENT):
+                return current_state == CurrentState.RUNNING.value
+
+        # 2. Application-only reconciliation (preserves existing Step 1 & 2 behavior)
         if resource.desired_state == DesiredState.RUNNING:
             return current_state not in (CurrentState.RUNNING.value, CurrentState.READY.value)
         elif resource.desired_state in (DesiredState.STOPPED, DesiredState.ABSENT):
@@ -185,15 +248,58 @@ class GenericApplicationProvider(BaseProvider):
         return current_state != resource.desired_state.value
 
     async def execute(self, resource: Resource) -> None:
-        """Launches the application."""
+        """Launches the application with its configured context if applicable."""
         executable = resource.config["executable"]
-        args = resource.config.get("args", [])
         command_line = resource.config.get("command_line")
         
+        # 1. Explicit command_line has top precedence (preserves explicit command_line behavior)
         if command_line:
             command = command_line
         else:
-            command = [executable] + args
+            context = resource.get_context()
+            if not context and resource.config.get("project_path"):
+                from app.domain.context import Context
+                context = Context.from_legacy(resource.config)
+
+            # 2. Context-aware resources: derive launch arguments directly from Context model
+            if context:
+                from app.domain.context import ContextType
+                ctype = context.context_type
+                if ctype in (ContextType.FILE_FOLDER, ContextType.FILE, ContextType.FOLDER) and context.path:
+                    context_args = [context.path.strip('"')]
+                elif ctype == ContextType.BROWSER_PROFILE_WEBSITE:
+                    context_args = []
+                    if context.profile:
+                        context_args.append(f"--profile-directory={context.profile}")
+                    if context.url:
+                        context_args.append(context.url)
+                elif ctype == ContextType.VIRTUAL_MACHINE and context.vm_name:
+                    context_args = ["startvm", context.vm_name]
+                elif ctype in (ContextType.WEBSITE, ContextType.BROWSER_WEBSITE):
+                    context_args = [context.url] if context.url else []
+                elif ctype == ContextType.BROWSER_PROFILE_GROUP:
+                    context_args = []
+                    if context.profile:
+                        context_args.append(f"--profile-directory={context.profile}")
+                    if context.group:
+                        context_args.append(f"--group={context.group}")
+                elif ctype == ContextType.VAULT:
+                    if context.path:
+                        context_args = [context.path.strip('"')]
+                    elif context.vault_name:
+                        context_args = [context.vault_name]
+                    else:
+                        context_args = []
+                elif ctype == ContextType.DOCUMENTS and context.documents:
+                    context_args = [d.strip('"') for d in context.documents]
+                else:
+                    context_args = list(resource.config.get("args", []))
+
+                command = [executable] + context_args
+            else:
+                # 3. Application-only resources: preserve existing behavior using config["args"]
+                args = list(resource.config.get("args", []))
+                command = [executable] + args
 
         # Use CREATE_NEW_CONSOLE on Windows so the application is visible
         creationflags = 0

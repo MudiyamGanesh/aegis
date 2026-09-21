@@ -12,13 +12,13 @@ void main() async {
   await windowManager.ensureInitialized();
   
   WindowOptions windowOptions = const WindowOptions(
-    size: Size(450, 700),
-    minimumSize: Size(400, 600),
+    size: Size(450, 360),
+    minimumSize: Size(400, 320),
     center: true,
     backgroundColor: Colors.transparent,
     skipTaskbar: false,
     alwaysOnTop: true,
-    titleBarStyle: TitleBarStyle.normal,
+    titleBarStyle: TitleBarStyle.hidden,
     title: 'Aegis',
   );
   

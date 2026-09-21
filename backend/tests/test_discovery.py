@@ -55,6 +55,7 @@ def test_discovery_windows(mock_get_start_apps, mock_get_uninstall, mock_isfile,
     
     # Mock winreg
     import sys
+    orig_winreg = sys.modules.get('winreg')
     mock_winreg = MagicMock()
     sys.modules['winreg'] = mock_winreg
     
@@ -105,7 +106,10 @@ def test_discovery_windows(mock_get_start_apps, mock_get_uninstall, mock_isfile,
     assert apps[4].identity.publisher == "Microsoft Corporation"
     
     # Clean up
-    del sys.modules['winreg']
+    if orig_winreg is not None:
+        sys.modules['winreg'] = orig_winreg
+    else:
+        del sys.modules['winreg']
 
 def test_validate_application_path_shell():
     assert validate_application_path("shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App")

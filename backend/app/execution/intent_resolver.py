@@ -38,12 +38,19 @@ class IntentResolver:
         config = copy.deepcopy(res.config)
         desired_state = res.desired_state
         
-        if intent in ("application", "application_project"):
+        # Resolve Context (supports both new Context model and legacy config)
+        from app.domain.context import Context, ContextType
+        context = res.context or Context.from_legacy(config)
+        
+        if intent in ("application", "application_context", "application_project"):
             app_id = config.get("app_id")
             app_path = config.get("app_path")
+            
             project_path = config.get("project_path")
+            target_path = context.path if (context and context.path) else project_path
             
             executable = None
+            app_record = None
             
             if app_id:
                 app_record = app_registry.get(app_id)
@@ -71,16 +78,18 @@ class IntentResolver:
                 
             args = []
             command_line = None
-            if project_path:
-                project_path_clean = project_path.strip('"')
-                args.append(project_path_clean)
+            if target_path:
+                target_path_clean = target_path.strip('"')
+                args.append(target_path_clean)
                 
                 if app_record:
                     import os
                     import re
                     is_folder = False
-                    if os.path.exists(project_path_clean):
-                        is_folder = os.path.isdir(project_path_clean)
+                    if context and context.is_folder is not None:
+                        is_folder = context.is_folder
+                    elif os.path.exists(target_path_clean):
+                        is_folder = os.path.isdir(target_path_clean)
                         
                     template = None
                     if is_folder and app_record.capabilities.folder_template:
@@ -90,7 +99,7 @@ class IntentResolver:
                         
                     if template:
                         # Windows command templates use %1, %V, %L, or %W for the path
-                        command_line = re.sub(r'(?i)%[1vlw]', f'"{project_path_clean}"', template)
+                        command_line = re.sub(r'(?i)%[1vlw]', f'"{target_path_clean}"', template)
                         # If the template already wrapped it in quotes, fix the double quotes
                         command_line = command_line.replace('""', '"')
                 
@@ -109,9 +118,12 @@ class IntentResolver:
                 if not found_absolute:
                     raise ValueError(
                         f"Application '{res.name}' is configured as a Windows Store app (shell:AppsFolder). "
-                        "Passing a Project or arguments is not supported for this application type. "
+                        "Passing a Context or arguments is not supported for this application type. "
                         "Please configure it manually using its absolute executable path."
                     )
+
+            if context:
+                config["context"] = context.model_dump()
 
             if executable.startswith("shell:AppsFolder"):
                 provider_type = "packaged_application"
@@ -158,7 +170,7 @@ class IntentResolver:
             if retry_policy.max_attempts < 15:
                 retry_policy.max_attempts = 15
                 
-        # Return a modified resource containing the concrete provider config
+        # Return a modified resource containing the concrete provider config and preserved context
         return Resource(
             id=res.id,
             name=res.name,
@@ -167,5 +179,6 @@ class IntentResolver:
             config=config,
             desired_state=desired_state,
             required=res.required,
-            retry_policy=retry_policy
+            retry_policy=retry_policy,
+            context=context
         )

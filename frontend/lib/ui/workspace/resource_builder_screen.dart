@@ -6,6 +6,7 @@ import '../../core/app_search.dart';
 import '../../core/theme.dart';
 import 'models/workspace_models.dart';
 import 'repository/workspace_repository.dart';
+import '../window/aegis_window_frame.dart';
 
 class ResourceBuilderScreen extends StatefulWidget {
   final String workspaceId;
@@ -34,8 +35,10 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
   final _projectPathController = TextEditingController();
 
   String _selectedIntent = 'Application';
-  final List<String> _intents = ['Application', 'Application + Project', 'Website', 'Browser + Website', 'File'];
+  final List<String> _intents = ['Application', 'Website', 'Browser + Website', 'File', 'Command'];
   String _targetType = 'Folder';
+  bool _enableTarget = false;
+  Map<String, dynamic> _selectedAppCapabilities = {};
 
   bool _isSaving = false;
   String? _errorText;
@@ -66,11 +69,18 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
       if (res.resourceType == 'application') {
         _selectedIntent = 'Application';
         _selectedAppPath = res.config['app_path'] as String?;
+        if (res.config.containsKey('project_path')) {
+          _enableTarget = true;
+          _targetType = res.config['target_type'] as String? ?? 'Folder';
+          _projectPathController.text = res.config['project_path'] as String;
+        }
         if (_selectedAppPath != null) {
           _appManualPathController.text = _selectedAppPath!;
         }
       } else if (res.resourceType == 'application_project') {
-        _selectedIntent = 'Application + Project';
+        _selectedIntent = 'Application';
+        _enableTarget = true;
+        _targetType = res.config['target_type'] as String? ?? 'Folder';
         _selectedAppPath = res.config['app_path'] as String?;
         if (res.config.containsKey('project_path')) {
           _projectPathController.text = res.config['project_path'] as String;
@@ -100,13 +110,13 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
         _knownApps = apps;
         _isLoadingApps = false;
         
-        // Ensure selected path is valid or set to manual
-        if ((_selectedIntent == 'Application' || _selectedIntent == 'Application + Project') && _selectedAppPath != null) {
-          final foundApp = apps.where((a) => a['executable_path'] == _selectedAppPath).toList();
+        if (_selectedIntent == 'Application' && _selectedAppPath != null) {
+          final foundApp = _knownApps.where((a) => a['executable_path'] == _selectedAppPath).toList();
           if (foundApp.isEmpty) {
              _isManualMode = true;
           } else {
              _selectedAppName = foundApp.first['display_name'];
+             _selectedAppCapabilities = foundApp.first['capabilities'] ?? {};
           }
         }
         _filterApps(_searchController.text);
@@ -140,17 +150,7 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
 
   void _filterApps(String query) {
     setState(() {
-      var baseApps = _knownApps;
-      if (_selectedIntent == 'Application + Project') {
-        baseApps = _knownApps.where((app) {
-          final caps = app['capabilities'] as Map<String, dynamic>?;
-          if (caps == null) return false;
-          final canFile = caps['open_file'] == 'SUPPORTED';
-          final canFolder = caps['open_folder'] == 'SUPPORTED';
-          return canFile || canFolder;
-        }).toList();
-      }
-      _filteredApps = AppSearch.search(baseApps, query);
+      _filteredApps = AppSearch.search(_knownApps, query);
     });
   }
   
@@ -160,9 +160,10 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
       final apps = await _repository.discoverApps();
       setState(() {
         _knownApps = apps;
-        _filterApps(_searchController.text);
         _isDiscovering = false;
+        _filterApps(_searchController.text);
       });
+      
       // Optionally show a snackbar
       if (mounted) {
          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Discovered ${apps.length} applications')));
@@ -215,15 +216,10 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
       return;
     }
 
-    if ((_selectedIntent == 'Application' || _selectedIntent == 'Application + Project') && !_isManualMode && (_selectedAppPath == null || _selectedAppPath!.isEmpty)) {
-      setState(() => _errorText = 'Please select an application or choose manual configuration.');
-      return;
-    }
-
-    if (_selectedIntent == 'Application + Project') {
+    if (_selectedIntent == 'Application') {
       String pathToCheck = _isManualMode ? _appManualPathController.text.trim() : (_selectedAppPath ?? '');
-      if (pathToCheck.startsWith('shell:AppsFolder')) {
-        setState(() => _errorText = 'Windows Store apps (shell:AppsFolder) do not support passing a project or arguments. Please select a standard application or choose "Application" instead of "Application + Project".');
+      if (pathToCheck.startsWith('shell:AppsFolder') && _enableTarget && _projectPathController.text.trim().isNotEmpty) {
+        setState(() => _errorText = 'Windows Store apps (shell:AppsFolder) do not support passing a project or arguments. Please disable the target option or configure a standard application.');
         return;
       }
     }
@@ -241,8 +237,7 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
 
       switch (_selectedIntent) {
         case 'Application':
-        case 'Application + Project':
-          resourceType = _selectedIntent == 'Application' ? 'application' : 'application_project';
+          resourceType = 'application';
           String execPath = _selectedAppPath ?? '';
           if (_isManualMode) {
             execPath = _appManualPathController.text.trim();
@@ -265,7 +260,8 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
              }
           }
           
-          if (_selectedIntent == 'Application + Project' && _projectPathController.text.trim().isNotEmpty) {
+          if (_enableTarget && _projectPathController.text.trim().isNotEmpty) {
+             config['target_type'] = _targetType;
              config['project_path'] = _projectPathController.text.trim();
           }
           break;
@@ -346,17 +342,20 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _buildTopArea(),
-            const Divider(),
-            Expanded(
-              child: _buildForm(),
-            ),
-          ],
+    return AegisWindowFrame(
+      title: widget.resource != null ? 'Edit Resource' : 'Add Resource',
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildTopArea(),
+              Expanded(
+                child: _buildForm(),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -485,21 +484,16 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
                            _nameController.text = 'My $newValue';
                         }
                         
-                        // Clear selected app if it doesn't meet the new intent's capability requirements
-                        if (_selectedIntent == 'Application + Project' && _selectedAppPath != null) {
-                            final foundApp = _knownApps.firstWhere((a) => a['executable_path'] == _selectedAppPath, orElse: () => <String, dynamic>{});
-                            if (foundApp.isNotEmpty) {
-                                final caps = foundApp['capabilities'] as Map<String, dynamic>?;
-                                final canFile = caps?['open_file'] == 'SUPPORTED';
-                                final canFolder = caps?['open_folder'] == 'SUPPORTED';
-                                if (!canFile && !canFolder) {
-                                    _selectedAppPath = null;
-                                    _selectedAppName = null;
-                                }
-                            }
+                        // Clear selected app if switching intents and it's not manual
+                        if (!_isManualMode) {
+                            _selectedAppPath = null;
+                            _selectedAppName = null;
+                            _selectedAppCapabilities = {};
+                            _enableTarget = false;
                         }
-                        _filterApps(_searchController.text);
                       });
+                      
+                      _filterApps(_searchController.text);
                     }
                   },
                 ),
@@ -554,9 +548,7 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
   Widget _buildIntentFields() {
     switch (_selectedIntent) {
       case 'Application':
-        return _buildApplicationFields(withProject: false);
-      case 'Application + Project':
-        return _buildApplicationFields(withProject: true);
+        return _buildApplicationFields();
       case 'Website':
         return _buildWebsiteFields();
       case 'Browser + Website':
@@ -570,10 +562,17 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
     }
   }
 
-  Widget _buildApplicationFields({required bool withProject}) {
+  Widget _buildApplicationFields() {
+    bool supportsFolder = _selectedAppCapabilities['open_folder'] == 'SUPPORTED';
+    bool supportsFile = _selectedAppCapabilities['open_file'] == 'SUPPORTED';
+    bool hasTargetSupport = supportsFolder || supportsFile;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        Text('APPLICATION', style: TextStyle(color: AegisTheme.textSecondary, fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 1.2)),
+        const SizedBox(height: 8),
+
         if (!_isManualMode && _selectedAppPath != null) ...[
           // Selected App View
           Container(
@@ -608,6 +607,8 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
                     setState(() {
                       _selectedAppPath = null;
                       _selectedAppName = null;
+                      _selectedAppCapabilities = {};
+                      _enableTarget = false;
                     });
                   },
                   child: const Text('Change'),
@@ -615,6 +616,111 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
               ],
             ),
           ),
+          
+          if (hasTargetSupport) ...[
+            const SizedBox(height: 32),
+            Text('OPEN A PROJECT? (optional)', style: TextStyle(color: AegisTheme.textSecondary, fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 1.2)),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Switch(
+                  value: _enableTarget,
+                  onChanged: (val) {
+                    setState(() {
+                      _enableTarget = val;
+                      if (val) {
+                        if (supportsFolder && supportsFile) {
+                          // Keep existing _targetType if valid, or default to Folder
+                          if (_targetType != 'Folder' && _targetType != 'File') {
+                             _targetType = 'Folder';
+                          }
+                        } else if (supportsFolder) {
+                          _targetType = 'Folder';
+                        } else if (supportsFile) {
+                          _targetType = 'File';
+                        }
+                      }
+                    });
+                  },
+                  activeThumbColor: AegisTheme.aegisBlue,
+                ),
+                const SizedBox(width: 8),
+                Text(_enableTarget ? 'Yes, open a target' : 'No, just launch the application', style: const TextStyle(color: AegisTheme.textPrimary)),
+              ],
+            ),
+            
+            if (_enableTarget) ...[
+              const SizedBox(height: 16),
+              if (supportsFolder && supportsFile) ...[
+                DropdownButtonFormField<String>(
+                  initialValue: _targetType,
+                  dropdownColor: AegisTheme.surface,
+                  style: const TextStyle(color: AegisTheme.textPrimary),
+                  decoration: const InputDecoration(
+                    labelText: 'Target Type',
+                    labelStyle: TextStyle(color: AegisTheme.textSecondary),
+                    enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
+                    focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: AegisTheme.aegisBlue)),
+                  ),
+                  items: ['Folder', 'File'].map((String type) {
+                    return DropdownMenuItem(value: type, child: Text(type));
+                  }).toList(),
+                  onChanged: (String? newValue) {
+                    if (newValue != null) {
+                      setState(() {
+                        _targetType = newValue;
+                      });
+                    }
+                  },
+                ),
+                const SizedBox(height: 16),
+              ],
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      controller: _projectPathController,
+                      style: const TextStyle(color: AegisTheme.textPrimary),
+                      decoration: InputDecoration(
+                        labelText: _targetType == 'Folder' ? 'Folder location' : 'File location',
+                        hintText: _targetType == 'Folder' ? 'e.g., D:\\Projects\\MyApp' : 'e.g., D:\\Projects\\MyApp\\file.sln',
+                        labelStyle: const TextStyle(color: AegisTheme.textSecondary),
+                        hintStyle: const TextStyle(color: Colors.white24),
+                        enabledBorder: const OutlineInputBorder(
+                          borderSide: BorderSide(color: Colors.white24),
+                        ),
+                        focusedBorder: const OutlineInputBorder(
+                          borderSide: BorderSide(color: AegisTheme.aegisBlue),
+                        ),
+                      ),
+                      validator: (value) {
+                        if (_enableTarget && (value == null || value.trim().isEmpty)) {
+                          return 'Path is required if target is enabled';
+                        }
+                        return null;
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4.0),
+                    child: ElevatedButton.icon(
+                      onPressed: () => _pickPath(_projectPathController, folderOnly: _targetType == 'Folder'),
+                      icon: Icon(_targetType == 'Folder' ? Icons.folder_open : Icons.insert_drive_file),
+                      label: const Text('Browse'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AegisTheme.surface,
+                        foregroundColor: AegisTheme.aegisBlue,
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                        side: BorderSide(color: AegisTheme.aegisBlue.withValues(alpha: 0.5)),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
         ],
 
         if (!_isManualMode && _selectedAppPath == null) ...[
@@ -685,24 +791,10 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
                       setState(() {
                         _selectedAppPath = path;
                         _selectedAppName = name;
+                        _selectedAppCapabilities = app['capabilities'] ?? {};
+                        _enableTarget = false;
+                        _projectPathController.clear();
                         
-                        final caps = app['capabilities'] as Map<String, dynamic>?;
-                        final canFolder = caps?['open_folder'] != 'UNSUPPORTED';
-                        final canFile = caps?['open_file'] != 'UNSUPPORTED';
-                        
-                        // Default to Folder if supported/unknown and it has Folder evidence, 
-                        // else default to File if supported/unknown.
-                        if (caps?['open_folder'] == 'SUPPORTED') {
-                          _targetType = 'Folder';
-                        } else if (caps?['open_file'] == 'SUPPORTED') {
-                          _targetType = 'File';
-                        } else if (canFolder) {
-                          _targetType = 'Folder';
-                        } else if (canFile) {
-                          _targetType = 'File';
-                        }
-                        
-                        // Auto-fill name if it hasn't been changed from default
                         if (_nameController.text == 'My Application' || _nameController.text.isEmpty) {
                            _nameController.text = name;
                         }
@@ -736,6 +828,8 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
                       _isManualMode = true;
                       _selectedAppPath = null;
                       _selectedAppName = null;
+                      _selectedAppCapabilities = {};
+                      _enableTarget = false;
                     });
                   },
                   icon: const Icon(Icons.edit, size: 16),
@@ -793,97 +887,6 @@ class _ResourceBuilderScreenState extends State<ResourceBuilderScreen> {
                 foregroundColor: AegisTheme.aegisBlue,
               ),
             ),
-          ),
-        ],
-        
-        if (withProject) ...[
-          const SizedBox(height: 24),
-          if (!_isManualMode && _selectedAppPath != null) ...[
-            Text('TARGET TYPE', style: TextStyle(color: AegisTheme.textSecondary, fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 1.2)),
-            const SizedBox(height: 8),
-            Builder(
-              builder: (context) {
-                final foundApp = _knownApps.firstWhere((a) => a['executable_path'] == _selectedAppPath, orElse: () => <String, dynamic>{});
-                final caps = foundApp['capabilities'] as Map<String, dynamic>?;
-                final canFolder = caps?['open_folder'] != 'UNSUPPORTED';
-                final canFile = caps?['open_file'] != 'UNSUPPORTED';
-                
-                return Row(
-                  children: [
-                    if (canFolder)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 16.0),
-                        child: ChoiceChip(
-                          label: const Text('Folder'),
-                          selected: _targetType == 'Folder',
-                          onSelected: (selected) {
-                            if (selected) setState(() => _targetType = 'Folder');
-                          },
-                          selectedColor: AegisTheme.aegisBlue.withValues(alpha: 0.2),
-                          backgroundColor: AegisTheme.surface,
-                        ),
-                      ),
-                    if (canFile)
-                      ChoiceChip(
-                        label: const Text('File'),
-                        selected: _targetType == 'File',
-                        onSelected: (selected) {
-                          if (selected) setState(() => _targetType = 'File');
-                        },
-                        selectedColor: AegisTheme.aegisBlue.withValues(alpha: 0.2),
-                        backgroundColor: AegisTheme.surface,
-                      ),
-                  ],
-                );
-              }
-            ),
-            const SizedBox(height: 16),
-          ],
-          
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: TextFormField(
-                  controller: _projectPathController,
-                  style: const TextStyle(color: AegisTheme.textPrimary),
-                  decoration: InputDecoration(
-                    labelText: _isManualMode ? 'Project Target' : 'Project $_targetType to Open',
-                    hintText: _targetType == 'Folder' ? 'e.g., D:\\Projects\\MyApp' : 'e.g., D:\\Projects\\MyApp\\file.txt',
-                    labelStyle: const TextStyle(color: AegisTheme.textSecondary),
-                    hintStyle: const TextStyle(color: Colors.white24),
-                    enabledBorder: const OutlineInputBorder(
-                      borderSide: BorderSide(color: Colors.white24),
-                    ),
-                    focusedBorder: const OutlineInputBorder(
-                      borderSide: BorderSide(color: AegisTheme.aegisBlue),
-                    ),
-                  ),
-                  validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return 'Project path is required';
-                    }
-                    return null;
-                  },
-                ),
-              ),
-              const SizedBox(width: 16),
-              Padding(
-                padding: const EdgeInsets.only(top: 4.0),
-                child: ElevatedButton.icon(
-                  onPressed: () => _pickPath(_projectPathController, folderOnly: _targetType == 'Folder'),
-                  icon: Icon(_targetType == 'Folder' ? Icons.folder_open : Icons.insert_drive_file),
-                  label: const Text('Browse'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AegisTheme.surface,
-                    foregroundColor: AegisTheme.aegisBlue,
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-                    side: BorderSide(color: AegisTheme.aegisBlue.withValues(alpha: 0.5)),
-                  ),
-                ),
-              ),
-
-            ],
           ),
         ],
       ],

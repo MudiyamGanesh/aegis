@@ -8,10 +8,19 @@ from app.domain.application import (
     ApplicationIdentity,
     ApplicationClassification,
     ApplicationArchitecture,
-    DiscoveryEvidence
+    DiscoveryEvidence,
+    WorkspaceEligibility,
+    EligibilityDecision
 )
+from app.discovery.eligibility import evaluate_workspace_eligibility, EligibilityEvaluator
+from app.intelligence.inference import InferenceEngine
+from app.intelligence.graph import ApplicationResourceGraph
+import logging
 
 logger = logging.getLogger(__name__)
+
+# Global singleton for the application resource graph
+app_resource_graph = ApplicationResourceGraph()
 
 # Re-export for backward compatibility in parts of the codebase that haven't fully migrated yet
 # (Though we will try to migrate them all)
@@ -87,9 +96,17 @@ def classify_application(path: str, name: str) -> ApplicationClassification:
     return ApplicationClassification.USER_APPLICATION
     
 def filter_applications(apps: List[ApplicationProfile]) -> List[ApplicationProfile]:
-    """Filters a list of ApplicationProfiles, keeping only genuine user-facing applications."""
-    # filtering policy: USER_APPLICATION -> eligible
-    return [app for app in apps if app.classification == ApplicationClassification.USER_APPLICATION]
+    """
+    Filters a list of ApplicationProfiles, keeping only Workspace-eligible applications.
+    Evaluates workspace eligibility if not already present on the profile.
+    """
+    eligible_apps: List[ApplicationProfile] = []
+    for app in apps:
+        if app.eligibility is None:
+            app.eligibility = evaluate_workspace_eligibility(app)
+        if app.eligibility.status == WorkspaceEligibility.ELIGIBLE:
+            eligible_apps.append(app)
+    return eligible_apps
 
 def _normalize_app_name(name: str) -> str:
     name = name.lower()
@@ -178,13 +195,103 @@ def _get_start_apps() -> List[dict]:
     return apps
 
 def determine_architecture(classification: ApplicationClassification, name: str, path: str) -> ApplicationArchitecture:
-    """Infers application architecture from available evidence."""
-    # For Prompt 1, we establish the mechanism but default to UNKNOWN if evidence is insufficient
-    # We will infer basic ones based on names as a placeholder for later capability inference
-    # However, do not hardcode specific examples merely to make tests pass - retain UNKNOWN if unsure.
-    if classification != ApplicationClassification.USER_APPLICATION:
-        return ApplicationArchitecture.UNKNOWN
+    """Legacy architectural determination (now bypassed by Intelligence Layer)."""
     return ApplicationArchitecture.UNKNOWN
+
+def merge_application_profiles(existing: ApplicationProfile, profile: ApplicationProfile) -> ApplicationProfile:
+    """
+    Merges profile into existing ApplicationProfile during deduplication.
+    Preserves exact provenance and prevents foreign application evidence migration.
+    """
+    # Merge evidence without duplicates
+    existing_ev_keys = {(e.source or "", e.type or "", e.value or "") for e in existing.evidence}
+    for e in profile.evidence:
+        k = (e.source or "", e.type or "", e.value or "")
+        if k not in existing_ev_keys:
+            existing.evidence.append(e)
+            existing_ev_keys.add(k)
+
+    existing_os_keys = {
+        (
+            e.source or "",
+            e.type or "",
+            e.value or "",
+            (e.metadata or {}).get("extension", ""),
+            (e.metadata or {}).get("progid", ""),
+            (e.metadata or {}).get("shell_verb", ""),
+            (e.metadata or {}).get("command", ""),
+            (e.metadata or {}).get("source_registry", "")
+        )
+        for e in existing.os_evidence
+    }
+    for e in profile.os_evidence:
+        k = (
+            e.source or "",
+            e.type or "",
+            e.value or "",
+            (e.metadata or {}).get("extension", ""),
+            (e.metadata or {}).get("progid", ""),
+            (e.metadata or {}).get("shell_verb", ""),
+            (e.metadata or {}).get("command", ""),
+            (e.metadata or {}).get("source_registry", "")
+        )
+        if k not in existing_os_keys:
+            existing.os_evidence.append(e)
+            existing_os_keys.add(k)
+
+    # Merge structured evidence preserving exact provenance and application binding
+    existing_assocs = {fa.get_dedup_key() for fa in existing.file_associations}
+    for fa in profile.file_associations:
+        # Strictly prevent cross-application evidence contamination
+        if fa.application_id and fa.application_id != existing.identity.id:
+            continue
+        if not fa.application_id:
+            fa.application_id = existing.identity.id
+        if fa.get_dedup_key() not in existing_assocs:
+            existing.file_associations.append(fa)
+            existing_assocs.add(fa.get_dedup_key())
+
+    existing_handlers = {fh.get_dedup_key() for fh in existing.folder_handlers}
+    for fh in profile.folder_handlers:
+        # Strictly prevent cross-application evidence contamination
+        if fh.application_id and fh.application_id != existing.identity.id:
+            continue
+        if not fh.application_id:
+            fh.application_id = existing.identity.id
+        if fh.get_dedup_key() not in existing_handlers:
+            existing.folder_handlers.append(fh)
+            existing_handlers.add(fh.get_dedup_key())
+
+    existing.capabilities.file_associations = existing.file_associations
+    existing.capabilities.folder_handlers = existing.folder_handlers
+
+    existing_is_abs = os.path.isabs(existing.identity.executable_path) and existing.identity.executable_path.lower().endswith('.exe')
+    new_is_abs = os.path.isabs(profile.identity.executable_path) and profile.identity.executable_path.lower().endswith('.exe')
+
+    best_name = existing.identity.display_name if len(existing.identity.display_name) <= len(profile.identity.display_name) else profile.identity.display_name
+
+    if new_is_abs and not existing_is_abs:
+        profile.identity.display_name = best_name
+        profile.evidence = existing.evidence
+        profile.os_evidence = existing.os_evidence
+        profile.file_associations = existing.file_associations
+        profile.folder_handlers = existing.folder_handlers
+        profile.capabilities.file_associations = existing.file_associations
+        profile.capabilities.folder_handlers = existing.folder_handlers
+        return profile
+    elif not new_is_abs and not existing_is_abs:
+        if any(e.source == "start_menu" for e in profile.evidence):
+            profile.identity.display_name = best_name
+            profile.evidence = existing.evidence
+            profile.os_evidence = existing.os_evidence
+            profile.file_associations = existing.file_associations
+            profile.folder_handlers = existing.folder_handlers
+            profile.capabilities.file_associations = existing.file_associations
+            profile.capabilities.folder_handlers = existing.folder_handlers
+            return profile
+    else:
+        existing.identity.display_name = best_name
+    return existing
 
 def discover_applications() -> List[ApplicationProfile]:
     """
@@ -355,7 +462,7 @@ def discover_applications() -> List[ApplicationProfile]:
         
         # backward compatibility capability inference
         # This will be replaced in Prompt 2
-        capabilities = evaluate_capabilities(path, classification.value, name)
+        capabilities = evaluate_capabilities(path, classification.value, name, app_id=identity.id)
         
         profile = ApplicationProfile(
             identity=identity,
@@ -363,7 +470,10 @@ def discover_applications() -> List[ApplicationProfile]:
             architecture=architecture,
             evidence=[cand["evidence"]],
             capabilities=capabilities,
-            is_valid=True
+            file_associations=capabilities.file_associations,
+            folder_handlers=capabilities.folder_handlers,
+            is_valid=True,
+            os_evidence=capabilities.os_evidence
         )
         
         # Deduplicate
@@ -371,33 +481,30 @@ def discover_applications() -> List[ApplicationProfile]:
         if key not in apps_dict:
             apps_dict[key] = profile
         else:
-            existing = apps_dict[key]
-            
-            # Merge evidence
-            existing.evidence.extend(profile.evidence)
-            
-            existing_is_abs = os.path.isabs(existing.identity.executable_path) and existing.identity.executable_path.lower().endswith('.exe')
-            new_is_abs = os.path.isabs(profile.identity.executable_path) and profile.identity.executable_path.lower().endswith('.exe')
-            
-            best_name = existing.identity.display_name if len(existing.identity.display_name) <= len(profile.identity.display_name) else profile.identity.display_name
-            
-            if new_is_abs and not existing_is_abs:
-                profile.identity.display_name = best_name
-                # Keep merged evidence
-                profile.evidence = existing.evidence
-                apps_dict[key] = profile
-            elif not new_is_abs and not existing_is_abs:
-                if any(e.source == "start_menu" for e in profile.evidence):
-                    profile.identity.display_name = best_name
-                    profile.evidence = existing.evidence
-                    apps_dict[key] = profile
-            else:
-                existing.identity.display_name = best_name
+            apps_dict[key] = merge_application_profiles(apps_dict[key], profile)
+
 
     final_apps = list(apps_dict.values())
     
-    # Filter and sort
+    # Evaluate Workspace Eligibility on all deduplicated candidates
+    for app in final_apps:
+        app.eligibility = evaluate_workspace_eligibility(app)
+    
+    # Filter to Workspace-eligible applications
     filtered_apps = filter_applications(final_apps)
+    
+    # 3. Apply Prompt 2 Intelligence Inference Layer
+    engine = InferenceEngine()
+    all_relationships = []
+    
+    for app in filtered_apps:
+        # Generate relationships and compute real architecture based on evidence fusion
+        rels = engine.generate_relationships(app)
+        all_relationships.extend(rels)
+        
+    # 4. Build the Application Resource Graph
+    app_resource_graph.build(filtered_apps, all_relationships)
+
     filtered_apps.sort(key=lambda x: x.identity.display_name.lower())
     return filtered_apps
 

@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:window_manager/window_manager.dart';
 
 import '../../core/theme.dart';
 import 'models/workspace_models.dart';
 import 'repository/workspace_repository.dart';
 import 'workspace_details_screen.dart';
 import 'workspace_editor_screen.dart';
+import '../window/aegis_window_frame.dart';
+import '../window/aegis_window_service.dart';
 
 class WorkspaceHomeScreen extends StatefulWidget {
   const WorkspaceHomeScreen({super.key});
@@ -55,21 +56,10 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
   }
 
   Future<void> _handleCreateWorkspace() async {
-    await windowManager.setAlwaysOnTop(false);
-    await windowManager.setResizable(true);
-    await windowManager.maximize();
-    
-    if (!mounted) return;
-    
-    final result = await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (context) => const WorkspaceEditorScreen(),
-      ),
+    final result = await AegisWindowService.instance.openManagementRoute(
+      context,
+      const WorkspaceEditorScreen(),
     );
-    
-    await windowManager.unmaximize();
-    await windowManager.setResizable(false);
-    await windowManager.setAlwaysOnTop(true);
     
     if (result is Workspace) {
       if (!mounted) return;
@@ -207,21 +197,10 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
   }
 
   Future<void> _handleOpenWorkspace(Workspace workspace) async {
-    await windowManager.setAlwaysOnTop(false);
-    await windowManager.setResizable(true);
-    await windowManager.maximize();
-    
-    if (!mounted) return;
-    
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (context) => WorkspaceDetailsScreen(workspaceId: workspace.id),
-      ),
+    await AegisWindowService.instance.openManagementRoute(
+      context,
+      WorkspaceDetailsScreen(workspaceId: workspace.id),
     );
-    
-    await windowManager.unmaximize();
-    await windowManager.setResizable(false);
-    await windowManager.setAlwaysOnTop(true);
     
     if (mounted) {
       _loadWorkspaces();
@@ -229,143 +208,21 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
   }
 
   Future<void> _handleEdit(Workspace workspace) async {
-    final nameController = TextEditingController(text: workspace.name);
-    final descriptionController = TextEditingController(text: workspace.description);
-    final formKey = GlobalKey<FormState>();
-    bool isSaving = false;
-    String? errorText;
-
-    if (!mounted) return;
-
-    await showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return AlertDialog(
-              backgroundColor: AegisTheme.surface,
-              title: Text(
-                'Edit Workspace',
-                style: GoogleFonts.lexend(
-                  color: AegisTheme.textPrimary,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              content: Form(
-                key: formKey,
-                child: SizedBox(
-                  width: 400,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (errorText != null) ...[
-                        Text(
-                          errorText!,
-                          style: const TextStyle(color: Colors.redAccent, fontSize: 14),
-                        ),
-                        const SizedBox(height: 16),
-                      ],
-                      TextFormField(
-                        controller: nameController,
-                        style: const TextStyle(color: AegisTheme.textPrimary),
-                        decoration: const InputDecoration(
-                          labelText: 'Workspace Name',
-                          labelStyle: TextStyle(color: AegisTheme.textSecondary),
-                          enabledBorder: OutlineInputBorder(
-                            borderSide: BorderSide(color: Colors.white24),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderSide: BorderSide(color: AegisTheme.aegisBlue),
-                          ),
-                        ),
-                        validator: (value) {
-                          if (value == null || value.trim().isEmpty) {
-                            return 'Workspace name is required';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 16),
-                      TextFormField(
-                        controller: descriptionController,
-                        style: const TextStyle(color: AegisTheme.textPrimary),
-                        decoration: const InputDecoration(
-                          labelText: 'Description (Optional)',
-                          labelStyle: TextStyle(color: AegisTheme.textSecondary),
-                          enabledBorder: OutlineInputBorder(
-                            borderSide: BorderSide(color: Colors.white24),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderSide: BorderSide(color: AegisTheme.aegisBlue),
-                          ),
-                        ),
-                        maxLines: 2,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: isSaving ? null : () => Navigator.of(context).pop(),
-                  style: TextButton.styleFrom(
-                    foregroundColor: AegisTheme.textSecondary,
-                  ),
-                  child: const Text('Cancel'),
-                ),
-                TextButton(
-                  onPressed: isSaving
-                      ? null
-                      : () async {
-                          if (formKey.currentState!.validate()) {
-                            setDialogState(() {
-                              isSaving = true;
-                              errorText = null;
-                            });
-                                                        try {
-                                final updatedWorkspace = await _repository.updateWorkspace(
-                                  workspace.id,
-                                  nameController.text.trim(),
-                                  descriptionController.text.trim(),
-                                );
-                                if (context.mounted) {
-                                  Navigator.of(context).pop(updatedWorkspace);
-                                }
-                            } catch (e) {
-                              setDialogState(() {
-                                isSaving = false;
-                                errorText = 'Failed to update workspace';
-                              });
-                            }
-                          }
-                        },
-                  style: TextButton.styleFrom(
-                    foregroundColor: AegisTheme.aegisBlue,
-                  ),
-                  child: isSaving
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            valueColor: AlwaysStoppedAnimation<Color>(AegisTheme.aegisBlue),
-                          ),
-                        )
-                      : const Text('Save', style: TextStyle(fontWeight: FontWeight.bold)),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    ).then((result) async {
-      if (result is Workspace) {
-        if (mounted) {
-          _loadWorkspaces();
-        }
+    try {
+      final fullWorkspace = await _repository.getWorkspace(workspace.id);
+      if (!mounted) return;
+      await AegisWindowService.instance.openManagementRoute(
+        context,
+        WorkspaceEditorScreen(workspace: fullWorkspace),
+      );
+      if (mounted) {
+        _loadWorkspaces();
       }
-    });
+    } catch (e) {
+      if (mounted) {
+        _showSnackbar('Failed to load workspace for editing');
+      }
+    }
   }
 
   Future<void> _handleDelete(Workspace workspace) async {
@@ -475,50 +332,71 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _buildTopArea(),
-            const Divider(),
-            if (_isLoading)
-              const Expanded(child: Center(child: CircularProgressIndicator()))
-            else if (_hasError)
-              Expanded(child: _buildErrorState())
-            else if (_workspaces.isEmpty)
-              Expanded(child: _buildEmptyState())
-            else
-              Expanded(child: _buildWorkspaceList()),
-          ],
+    return AegisWindowFrame(
+      isLauncher: true,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: Center(
+          child: SizedBox(
+            width: 450,
+            child: Stack(
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_isLoading)
+                      const Expanded(child: Center(child: CircularProgressIndicator()))
+                    else if (_hasError)
+                      Expanded(child: _buildErrorState())
+                    else if (_workspaces.isEmpty)
+                      Expanded(child: _buildEmptyState())
+                    else
+                      Expanded(child: _buildWorkspaceList()),
+                  ],
+                ),
+                if (!_isLoading && !_hasError)
+                  Positioned(
+                    bottom: 16,
+                    right: 16,
+                    child: _buildFloatingActionButton(),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildTopArea() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(
-            'Aegis',
-            style: GoogleFonts.comfortaa(
-              fontSize: 24,
-              fontWeight: FontWeight.bold,
-              color: AegisTheme.textPrimary,
-            ),
+  Widget _buildFloatingActionButton() {
+    return Material(
+      color: AegisTheme.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+        side: const BorderSide(color: Colors.white10),
+      ),
+      elevation: 3,
+      child: InkWell(
+        onTap: _handleCreateWorkspace,
+        borderRadius: BorderRadius.circular(8),
+        child: const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 14.0, vertical: 9.0),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.add, size: 16, color: AegisTheme.aegisBlue),
+              SizedBox(width: 6),
+              Text(
+                'New Workspace',
+                style: TextStyle(
+                  color: AegisTheme.aegisBlue,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 13,
+                ),
+              ),
+            ],
           ),
-          TextButton.icon(
-            onPressed: _handleCreateWorkspace,
-            icon: const Icon(Icons.add, size: 18),
-            label: const Text('New Workspace'),
-            style: TextButton.styleFrom(
-              foregroundColor: AegisTheme.aegisBlue,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -528,32 +406,33 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.cloud_off, size: 48, color: AegisTheme.textSecondary),
-          const SizedBox(height: 16),
-          Text(
+          Icon(Icons.cloud_off, size: 40, color: AegisTheme.textSecondary),
+          const SizedBox(height: 12),
+          const Text(
             'Unable to connect',
             style: TextStyle(
               color: AegisTheme.textPrimary,
-              fontSize: 16,
+              fontSize: 15,
               fontWeight: FontWeight.w500,
             ),
           ),
-          const SizedBox(height: 8),
-          Text(
+          const SizedBox(height: 6),
+          const Text(
             'Could not reach the Aegis backend.',
             style: TextStyle(
               color: AegisTheme.textSecondary,
-              fontSize: 14,
+              fontSize: 13,
             ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 16),
           OutlinedButton.icon(
             onPressed: _loadWorkspaces,
-            icon: const Icon(Icons.refresh, size: 16),
+            icon: const Icon(Icons.refresh, size: 14),
             label: const Text('Retry'),
             style: OutlinedButton.styleFrom(
               foregroundColor: AegisTheme.textPrimary,
               side: const BorderSide(color: AegisTheme.textSecondary),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             ),
           ),
         ],
@@ -563,36 +442,32 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
 
   Widget _buildEmptyState() {
     return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.workspaces_outline, size: 48, color: AegisTheme.textSecondary),
-          const SizedBox(height: 16),
-          Text(
-            'No workspaces yet',
-            style: TextStyle(
-              color: AegisTheme.textPrimary,
-              fontSize: 16,
-              fontWeight: FontWeight.w500,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 16.0),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.workspaces_outline, size: 40, color: AegisTheme.textSecondary),
+            const SizedBox(height: 12),
+            const Text(
+              'No workspaces yet',
+              style: TextStyle(
+                color: AegisTheme.textPrimary,
+                fontSize: 15,
+                fontWeight: FontWeight.w500,
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Create your first workspace to get started.',
-            style: TextStyle(
-              color: AegisTheme.textSecondary,
-              fontSize: 14,
+            const SizedBox(height: 6),
+            const Text(
+              'Create your first workspace to get started.',
+              style: TextStyle(
+                color: AegisTheme.textSecondary,
+                fontSize: 13,
+              ),
             ),
-          ),
-          const SizedBox(height: 24),
-          TextButton(
-            onPressed: _handleCreateWorkspace,
-            style: TextButton.styleFrom(
-              foregroundColor: AegisTheme.aegisBlue,
-            ),
-            child: const Text('+ New Workspace'),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -602,11 +477,11 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 10),
           child: Text(
             'WORKSPACES',
             style: TextStyle(
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: FontWeight.bold,
               letterSpacing: 1.2,
               color: AegisTheme.textSecondary,
@@ -615,9 +490,9 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
         ),
         Expanded(
           child: ListView.separated(
-            padding: EdgeInsets.zero,
+            padding: const EdgeInsets.only(bottom: 64),
             itemCount: _workspaces.length,
-            separatorBuilder: (context, index) => const Divider(indent: 24, endIndent: 24),
+            separatorBuilder: (context, index) => const Divider(indent: 20, endIndent: 20),
             itemBuilder: (context, index) {
               return _buildWorkspaceRow(_workspaces[index]);
             },

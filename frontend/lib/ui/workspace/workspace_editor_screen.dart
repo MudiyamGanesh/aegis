@@ -1,14 +1,56 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:file_picker/file_picker.dart';
 
+import '../../core/app_search.dart';
 import '../../core/theme.dart';
 import 'models/workspace_models.dart';
 import 'repository/workspace_repository.dart';
-import 'resource_builder_screen.dart';
+import '../window/aegis_window_frame.dart';
+import '../window/aegis_window_service.dart';
+
+const List<Map<String, dynamic>> _defaultDiscoveredApps = [
+  {
+    'id': 'vscode',
+    'display_name': 'Visual Studio Code',
+    'executable_path': r'C:\Users\Public\AppData\Local\Programs\Microsoft VS Code\Code.exe',
+    'architecture': 'FOLDER_WORKSPACE',
+    'supported_contexts': ['none', 'file_folder'],
+  },
+  {
+    'id': 'chrome',
+    'display_name': 'Google Chrome',
+    'executable_path': r'C:\Program Files\Google\Chrome\Application\chrome.exe',
+    'architecture': 'BROWSER_PROFILE',
+    'supported_contexts': ['none', 'website', 'browser_website', 'browser_profile_website', 'browser_profile_group'],
+  },
+  {
+    'id': 'obsidian',
+    'display_name': 'Obsidian',
+    'executable_path': r'C:\Users\Public\AppData\Local\Obsidian\Obsidian.exe',
+    'architecture': 'VAULT_KNOWLEDGE',
+    'supported_contexts': ['none', 'vault', 'file_folder'],
+  },
+  {
+    'id': 'virtualbox',
+    'display_name': 'Oracle VirtualBox',
+    'executable_path': r'C:\Program Files\Oracle\VirtualBox\VirtualBox.exe',
+    'architecture': 'MANAGED_RESOURCE',
+    'supported_contexts': ['none', 'virtual_machine'],
+  },
+];
 
 class WorkspaceEditorScreen extends StatefulWidget {
   final Workspace? workspace;
-  const WorkspaceEditorScreen({super.key, this.workspace});
+  final WorkspaceRepository? repository;
+  final List<Map<String, dynamic>>? initialApps;
+
+  const WorkspaceEditorScreen({
+    super.key,
+    this.workspace,
+    this.repository,
+    this.initialApps,
+  });
 
   @override
   State<WorkspaceEditorScreen> createState() => _WorkspaceEditorScreenState();
@@ -19,13 +61,18 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
   final _nameController = TextEditingController();
   final _descriptionController = TextEditingController();
   final List<Resource> _resources = [];
-  final WorkspaceRepository _repository = WorkspaceRepository();
-  
+  late final WorkspaceRepository _repository;
+
+  bool get _hasSelectedApp =>
+      _selectedApp != null ||
+      (_selectedAppPath != null && _selectedAppPath!.isNotEmpty) ||
+      (_isManualExec && _manualExecController.text.trim().isNotEmpty);
+
   bool _isSaving = false;
   bool _isLaunching = false;
   String? _errorText;
   String? _persistedWorkspaceId;
-  
+
   late bool _isNewWorkspace;
   late String _originalName;
   late String _originalDescription;
@@ -33,16 +80,51 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
   bool _isDirty = false;
   bool _testLaunchHappened = false;
 
+  // ---------------------------------------------------------------------------
+  // Inline Resource Addition & Context Configuration State
+  // ---------------------------------------------------------------------------
+  bool _isAddingResource = false;
+  final _inlineFormKey = GlobalKey<FormState>();
+  final _appSearchController = TextEditingController();
+  final _resourceNameController = TextEditingController();
+  final _manualExecController = TextEditingController();
+
+  // Context Fields
+  String _selectedContextType = 'none'; // 'none', 'file_folder', 'vault', 'virtual_machine', 'website', 'browser_website', 'browser_profile_website', 'browser_profile_group', 'documents'
+  final _contextPathController = TextEditingController();
+  bool _isFolder = true;
+  final _contextUrlController = TextEditingController();
+  final _contextBrowserController = TextEditingController();
+  final _contextProfileController = TextEditingController();
+  final _contextTabGroupController = TextEditingController();
+  final _contextGroupUrlsController = TextEditingController();
+  final _contextVmController = TextEditingController();
+  final _contextVaultNameController = TextEditingController();
+  final _contextVaultPathController = TextEditingController();
+  final _contextDocumentsController = TextEditingController();
+
+  // Application Discovery & Intelligence
+  bool _isDiscovering = false;
+  List<Map<String, dynamic>> _knownApps = [];
+  List<Map<String, dynamic>> _filteredApps = [];
+  Map<String, dynamic>? _selectedApp;
+  String? _selectedAppPath;
+  String? _selectedAppName;
+  bool _isManualExec = false;
+  List<String> _availableBrowsers = ['Google Chrome', 'Microsoft Edge'];
+
   @override
   void initState() {
     super.initState();
+    _repository = widget.repository ?? WorkspaceRepository();
+
     if (widget.workspace != null) {
       _isNewWorkspace = false;
       _persistedWorkspaceId = widget.workspace!.id;
       _nameController.text = widget.workspace!.name;
       _descriptionController.text = widget.workspace!.description;
       _resources.addAll(widget.workspace!.resources);
-      
+
       _originalName = widget.workspace!.name;
       _originalDescription = widget.workspace!.description;
       _originalResources = List.from(widget.workspace!.resources);
@@ -59,29 +141,560 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
     _descriptionController.addListener(() {
       if (_descriptionController.text != _originalDescription) _isDirty = true;
     });
+
+    _appSearchController.addListener(() {
+      _filterApps(_appSearchController.text);
+    });
+
+    if (widget.initialApps != null && widget.initialApps!.isNotEmpty) {
+      _knownApps = List.from(widget.initialApps!);
+      _filterApps('');
+    } else {
+      _loadDiscoveredApps();
+    }
+    _loadBrowsers();
   }
 
   @override
   void dispose() {
     _nameController.dispose();
     _descriptionController.dispose();
+    _appSearchController.dispose();
+    _resourceNameController.dispose();
+    _manualExecController.dispose();
+    _contextPathController.dispose();
+    _contextUrlController.dispose();
+    _contextBrowserController.dispose();
+    _contextProfileController.dispose();
+    _contextTabGroupController.dispose();
+    _contextGroupUrlsController.dispose();
+    _contextVmController.dispose();
+    _contextVaultNameController.dispose();
+    _contextVaultPathController.dispose();
+    _contextDocumentsController.dispose();
     super.dispose();
   }
 
-  Future<void> _handleAddResource() async {
-    final result = await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (context) => const ResourceBuilderScreen(workspaceId: ''),
-      ),
-    );
-    if (result is Resource) {
+  // ---------------------------------------------------------------------------
+  // Data Loading & Discovery
+  // ---------------------------------------------------------------------------
+  Future<void> _loadDiscoveredApps({bool showSnackBar = false}) async {
+    if (_isDiscovering) return;
+    setState(() {
+      _isDiscovering = true;
+    });
+    try {
+      final apps = await _repository.discoverApps();
+      if (!mounted) return;
       setState(() {
-        _resources.add(result);
-        _isDirty = true;
+        if (apps.isNotEmpty) {
+          _knownApps = apps;
+        } else if (_knownApps.isEmpty) {
+          _knownApps = List.from(_defaultDiscoveredApps);
+        }
+        _filterApps(_appSearchController.text);
+        _isDiscovering = false;
+      });
+      if (showSnackBar && apps.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Loaded ${apps.length} applications from system.')),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        if (_knownApps.isEmpty) {
+          _knownApps = List.from(_defaultDiscoveredApps);
+          _filterApps(_appSearchController.text);
+        }
+        _isDiscovering = false;
       });
     }
   }
 
+  Future<void> _loadBrowsers() async {
+    try {
+      final data = await _repository.getBrowsers();
+      if (!mounted) return;
+      setState(() {
+        _availableBrowsers = List<String>.from(data['browsers'] ?? []);
+        if (_availableBrowsers.isEmpty) {
+          _availableBrowsers = ['Google Chrome', 'Microsoft Edge'];
+        }
+        if (_contextBrowserController.text.isEmpty) {
+          _contextBrowserController.text = data['default_browser']?.toString().isNotEmpty == true
+              ? data['default_browser']
+              : _availableBrowsers.first;
+        }
+      });
+    } catch (_) {}
+  }
+
+  void _filterApps(String query) {
+    setState(() {
+      _filteredApps = AppSearch.search(_knownApps, query);
+    });
+  }
+
+  List<String> _computeSupportedContexts(Map<String, dynamic>? app) {
+    String arch = '';
+    String name = '';
+    String exe = '';
+
+    if (app != null) {
+      final rawContexts = app['supported_contexts'] as List?;
+      if (rawContexts != null && rawContexts.isNotEmpty) {
+        final list = rawContexts.map((e) => e.toString()).toList();
+        if (!list.contains('none')) list.insert(0, 'none');
+        return list;
+      }
+
+      arch = (app['architecture'] as String? ?? '').toUpperCase();
+      name = (app['display_name'] as String? ?? '').toLowerCase();
+      exe = (app['executable_path'] as String? ?? '').toLowerCase();
+    } else {
+      final search = _appSearchController.text.trim().toLowerCase();
+      final sel = (_selectedAppName ?? '').trim().toLowerCase();
+      final manual = _manualExecController.text.trim().toLowerCase();
+      name = sel.isNotEmpty ? sel : search;
+      exe = manual.isNotEmpty ? manual : search;
+
+      if (name.isEmpty && exe.isEmpty) {
+        return [
+          'none',
+          'file_folder',
+          'vault',
+          'virtual_machine',
+          'website',
+          'browser_website',
+          'browser_profile_website',
+          'browser_profile_group',
+          'documents',
+        ];
+      }
+    }
+
+    final list = <String>['none'];
+
+    if (arch == 'FOLDER_WORKSPACE' ||
+        name.contains('code') ||
+        name.contains('studio') ||
+        name.contains('antigravity') ||
+        name.contains('cursor') ||
+        name.contains('windsurf') ||
+        name.contains('idea') ||
+        name.contains('pycharm') ||
+        exe.contains('code') ||
+        exe.contains('antigravity')) {
+      list.add('file_folder');
+      return list;
+    }
+
+    if (arch == 'BROWSER_PROFILE' ||
+        name.contains('chrome') ||
+        name.contains('edge') ||
+        name.contains('firefox') ||
+        name.contains('brave') ||
+        name.contains('browser') ||
+        exe.contains('chrome') ||
+        exe.contains('msedge')) {
+      list.addAll([
+        'website',
+        'browser_website',
+        'browser_profile_website',
+        'browser_profile_group',
+      ]);
+      return list;
+    }
+
+    if (arch == 'VAULT_KNOWLEDGE' || name.contains('obsidian') || exe.contains('obsidian')) {
+      list.addAll(['vault', 'file_folder']);
+      return list;
+    }
+
+    if (arch == 'MANAGED_RESOURCE' ||
+        name.contains('virtualbox') ||
+        name.contains('vmware') ||
+        exe.contains('virtualbox') ||
+        exe.contains('vmware')) {
+      list.add('virtual_machine');
+      return list;
+    }
+
+    if (arch == 'DOCUMENT_FILE' ||
+        name.contains('word') ||
+        name.contains('writer') ||
+        name.contains('excel') ||
+        exe.contains('winword') ||
+        exe.contains('excel')) {
+      list.addAll(['file_folder', 'documents']);
+      return list;
+    }
+
+    if (arch == 'APPLICATION_ONLY' || name.contains('calc') || exe.contains('calc')) {
+      return ['none'];
+    }
+
+    return [
+      'none',
+      'file_folder',
+      'vault',
+      'virtual_machine',
+      'website',
+      'browser_website',
+      'browser_profile_website',
+      'browser_profile_group',
+      'documents',
+    ];
+  }
+
+  // ---------------------------------------------------------------------------
+  // Inline Resource Addition Actions
+  // ---------------------------------------------------------------------------
+  void _openInlineResourceAddition() {
+    setState(() {
+      _isAddingResource = true;
+      _selectedContextType = 'none';
+      _selectedApp = null;
+      _selectedAppPath = null;
+      _selectedAppName = null;
+      _isManualExec = false;
+      _resourceNameController.clear();
+      _manualExecController.clear();
+      _contextPathController.clear();
+      _contextUrlController.clear();
+      _contextProfileController.clear();
+      _contextTabGroupController.clear();
+      _contextGroupUrlsController.clear();
+      _contextVmController.clear();
+      _contextVaultNameController.clear();
+      _contextVaultPathController.clear();
+      _contextDocumentsController.clear();
+      _isFolder = true;
+      _filterApps('');
+    });
+    if (_knownApps.isEmpty && !_isDiscovering) {
+      _loadDiscoveredApps();
+    }
+  }
+
+  void _closeInlineResourceAddition() {
+    setState(() {
+      _isAddingResource = false;
+    });
+  }
+
+  void _onSelectApp(Map<String, dynamic> app) {
+    setState(() {
+      _isManualExec = false;
+      _selectedApp = app;
+      _selectedAppPath = app['executable_path'] as String?;
+      _selectedAppName = app['display_name'] as String? ?? 'Application';
+      _manualExecController.text = _selectedAppPath ?? '';
+
+      // Supported Context filtering from existing intelligence
+      final allowed = _computeSupportedContexts(app);
+      if (!allowed.contains(_selectedContextType)) {
+        _selectedContextType = 'none';
+      }
+
+      _updateDefaultResourceName();
+    });
+  }
+
+  void _clearSelectedApp() {
+    setState(() {
+      _selectedApp = null;
+      _selectedAppPath = null;
+      _selectedAppName = null;
+      _isManualExec = false;
+      _manualExecController.clear();
+      _selectedContextType = 'none';
+      _updateDefaultResourceName();
+    });
+  }
+
+  void _onSelectManualApp(String query) {
+    final matches = AppSearch.search(_knownApps, query);
+    if (matches.isNotEmpty) {
+      _onSelectApp(matches.first);
+    } else {
+      final fileName = query.split(RegExp(r'[\\/]')).last.replaceAll(RegExp(r'\.[a-zA-Z0-9]+$'), '');
+      setState(() {
+        _isManualExec = true;
+        _selectedAppPath = query;
+        _selectedAppName = fileName.isNotEmpty ? fileName : query;
+        _manualExecController.text = query;
+        _selectedApp = {
+          'display_name': _selectedAppName,
+          'executable_path': query,
+          'source': 'manual',
+        };
+        final allowed = _computeSupportedContexts(_selectedApp);
+        if (!allowed.contains(_selectedContextType)) {
+          _selectedContextType = 'none';
+        }
+        _updateDefaultResourceName();
+      });
+    }
+  }
+
+  void _updateDefaultResourceName() {
+    final appName = _selectedAppName ?? (_isManualExec ? 'Application' : (_appSearchController.text.trim().isNotEmpty ? _appSearchController.text.trim() : ''));
+    String contextDetail = '';
+    switch (_selectedContextType) {
+      case 'file_folder':
+        if (_contextPathController.text.trim().isNotEmpty) {
+          final p = _contextPathController.text.trim();
+          contextDetail = ' (${p.split(RegExp(r'[\\/]')).last})';
+        }
+        break;
+      case 'website':
+      case 'browser_website':
+      case 'browser_profile_website':
+        if (_contextUrlController.text.trim().isNotEmpty) {
+          contextDetail = ' (${_contextUrlController.text.trim()})';
+        }
+        break;
+      case 'browser_profile_group':
+        if (_contextTabGroupController.text.trim().isNotEmpty) {
+          contextDetail = ' (Group: ${_contextTabGroupController.text.trim()})';
+        }
+        break;
+      case 'virtual_machine':
+        if (_contextVmController.text.trim().isNotEmpty) {
+          contextDetail = ' (VM: ${_contextVmController.text.trim()})';
+        }
+        break;
+      case 'vault':
+        if (_contextVaultNameController.text.trim().isNotEmpty) {
+          contextDetail = ' (Vault: ${_contextVaultNameController.text.trim()})';
+        }
+        break;
+      case 'documents':
+        contextDetail = ' (Documents)';
+        break;
+    }
+
+    if (appName.isNotEmpty) {
+      _resourceNameController.text = '$appName$contextDetail';
+    }
+  }
+
+  Future<void> _pickContextPath({required bool folderOnly}) async {
+    try {
+      String? path;
+      if (folderOnly) {
+        path = await FilePicker.platform.getDirectoryPath(dialogTitle: 'Select Target Folder');
+      } else {
+        FilePickerResult? result = await FilePicker.platform.pickFiles(dialogTitle: 'Select Target File');
+        if (result != null) {
+          path = result.files.single.path;
+        }
+      }
+      if (path != null) {
+        setState(() {
+          _contextPathController.text = path!.replaceAll('"', '');
+          _isFolder = folderOnly;
+          _updateDefaultResourceName();
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed to pick path: $e')));
+      }
+    }
+  }
+
+  Future<void> _pickManualExecutable() async {
+    try {
+      FilePickerResult? result = await FilePicker.platform.pickFiles(
+        dialogTitle: 'Select Application Executable',
+        type: FileType.custom,
+        allowedExtensions: ['exe', 'bat', 'cmd', 'ps1'],
+      );
+      if (result != null && result.files.single.path != null) {
+        final path = result.files.single.path!.replaceAll('"', '');
+        final fileName = path.split(RegExp(r'[\\/]')).last.replaceAll(RegExp(r'\.[a-zA-Z0-9]+$'), '');
+        setState(() {
+          _isManualExec = true;
+          _selectedAppPath = path;
+          _selectedAppName = fileName;
+          _manualExecController.text = path;
+          _selectedApp = {
+            'display_name': fileName,
+            'executable_path': path,
+            'source': 'manual',
+          };
+          final allowed = _computeSupportedContexts(_selectedApp);
+          if (!allowed.contains(_selectedContextType)) {
+            _selectedContextType = 'none';
+          }
+          _updateDefaultResourceName();
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed to pick executable: $e')));
+      }
+    }
+  }
+
+  void _addResourceToWorkspace() {
+    if (!_inlineFormKey.currentState!.validate()) {
+      return;
+    }
+
+    String execPath = _isManualExec
+        ? _manualExecController.text.trim()
+        : (_selectedAppPath ?? _manualExecController.text.trim());
+
+    if (execPath.isEmpty && _appSearchController.text.trim().isNotEmpty) {
+      execPath = _appSearchController.text.trim();
+    }
+
+    if (execPath.isEmpty && _selectedContextType != 'website') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please select or specify an application executable.')),
+      );
+      return;
+    }
+
+    String resourceName = _resourceNameController.text.trim();
+    if (resourceName.isEmpty) {
+      resourceName = _selectedAppName ?? (execPath.isNotEmpty ? execPath : 'Application Resource');
+    }
+
+    // Determine resource type and configuration
+    String resourceType = 'application';
+    final Map<String, dynamic> config = {
+      'app_path': execPath,
+      'executable': execPath,
+    };
+
+    if (_selectedContextType != 'none') {
+      final Map<String, dynamic> contextData = {
+        'context_type': _selectedContextType,
+      };
+
+      switch (_selectedContextType) {
+        case 'file_folder':
+          resourceType = 'application_project';
+          final targetPath = _contextPathController.text.trim();
+          contextData['path'] = targetPath;
+          contextData['is_folder'] = _isFolder;
+          config['project_path'] = targetPath;
+          config['target_type'] = _isFolder ? 'Folder' : 'File';
+          break;
+
+        case 'website':
+          resourceType = 'website';
+          final url = _contextUrlController.text.trim();
+          contextData['url'] = url;
+          config['url'] = url;
+          break;
+
+        case 'browser_website':
+          resourceType = 'browser_website';
+          final browser = _contextBrowserController.text.trim();
+          final url = _contextUrlController.text.trim();
+          contextData['browser'] = browser.isNotEmpty ? browser : 'Google Chrome';
+          contextData['url'] = url;
+          config['browser'] = contextData['browser'];
+          config['url'] = url;
+          break;
+
+        case 'browser_profile_website':
+          resourceType = 'browser_website';
+          final browser = _contextBrowserController.text.trim();
+          final profile = _contextProfileController.text.trim();
+          final url = _contextUrlController.text.trim();
+          contextData['browser'] = browser.isNotEmpty ? browser : 'Google Chrome';
+          contextData['profile'] = profile.isNotEmpty ? profile : 'Default';
+          contextData['url'] = url;
+          config['browser'] = contextData['browser'];
+          config['profile'] = contextData['profile'];
+          config['url'] = url;
+          break;
+
+        case 'browser_profile_group':
+          resourceType = 'browser_website';
+          final browser = _contextBrowserController.text.trim();
+          final profile = _contextProfileController.text.trim();
+          final group = _contextTabGroupController.text.trim();
+          final urls = _contextGroupUrlsController.text
+              .split(RegExp(r'[\n;]'))
+              .map((s) => s.trim())
+              .where((s) => s.isNotEmpty)
+              .toList();
+          contextData['browser'] = browser.isNotEmpty ? browser : 'Google Chrome';
+          contextData['profile'] = profile.isNotEmpty ? profile : 'Default';
+          contextData['group_name'] = group.isNotEmpty ? group : 'Workspace Tabs';
+          contextData['urls'] = urls;
+          config['browser'] = contextData['browser'];
+          config['profile'] = contextData['profile'];
+          config['group_name'] = contextData['group_name'];
+          config['urls'] = urls;
+          if (urls.isNotEmpty) {
+            config['url'] = urls.first;
+            contextData['url'] = urls.first;
+          }
+          break;
+
+        case 'virtual_machine':
+          resourceType = 'application';
+          final vm = _contextVmController.text.trim();
+          contextData['vm_name'] = vm;
+          config['vm_name'] = vm;
+          break;
+
+        case 'vault':
+          resourceType = 'application';
+          final vaultName = _contextVaultNameController.text.trim();
+          final vaultPath = _contextVaultPathController.text.trim();
+          contextData['vault_name'] = vaultName;
+          if (vaultPath.isNotEmpty) {
+            contextData['path'] = vaultPath;
+          }
+          config['vault_name'] = vaultName;
+          if (vaultPath.isNotEmpty) config['path'] = vaultPath;
+          break;
+
+        case 'documents':
+          resourceType = 'application';
+          final docs = _contextDocumentsController.text
+              .split(RegExp(r'[\n;]'))
+              .map((s) => s.trim())
+              .where((s) => s.isNotEmpty)
+              .toList();
+          contextData['documents'] = docs;
+          config['documents'] = docs;
+          break;
+      }
+
+      config['context'] = contextData;
+    }
+
+    final newResource = Resource(
+      id: 'res-${DateTime.now().microsecondsSinceEpoch}',
+      name: resourceName,
+      resourceType: resourceType,
+      providerType: 'intent',
+      desiredState: 'ready',
+      retryPolicy: const RetryPolicy(maxAttempts: 3, timeoutSeconds: 300.0),
+      config: config,
+    );
+
+    setState(() {
+      _resources.add(newResource);
+      _isDirty = true;
+      _isAddingResource = false;
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Workspace Persistence & Execution
+  // ---------------------------------------------------------------------------
   Future<Workspace?> _saveWorkspace() async {
     if (!_formKey.currentState!.validate()) return null;
 
@@ -105,18 +718,17 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
         _descriptionController.text.trim(),
         _resources,
       );
-      
-      // Fetch it again to get the real resources with real UUIDs generated by backend
+
       final savedWorkspace = await _repository.getWorkspace(_persistedWorkspaceId!);
-      
-      // Sync local resources with the saved ones to ensure real UUIDs are used
+
       if (mounted) {
         setState(() {
           _resources.clear();
           _resources.addAll(savedWorkspace.resources);
+          _isDirty = false;
         });
       }
-      
+
       return savedWorkspace;
     } catch (e) {
       setState(() {
@@ -135,13 +747,13 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
   Future<void> _handleSave() async {
     final ws = await _saveWorkspace();
     if (ws != null && mounted) {
-      Navigator.of(context).pop(true);
+      Navigator.of(context).pop(ws);
     }
   }
 
   Future<void> _handleBack() async {
     if (!_isDirty) {
-      Navigator.of(context).pop();
+      await AegisWindowService.instance.popToLauncher(context);
       return;
     }
 
@@ -175,7 +787,6 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
     }
 
     if (result == 'discard') {
-      // Rollback Test Launch side effects
       if (_isNewWorkspace && _persistedWorkspaceId != null) {
         try {
           await _repository.deleteWorkspace(_persistedWorkspaceId!);
@@ -190,9 +801,9 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
           );
         } catch (_) {}
       }
-      
+
       if (mounted) {
-        Navigator.of(context).pop();
+        await AegisWindowService.instance.popToLauncher(context);
       }
     }
   }
@@ -201,7 +812,7 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
     setState(() {
       _isLaunching = true;
     });
-    
+
     final ws = await _saveWorkspace();
     if (ws == null) {
       setState(() {
@@ -209,7 +820,7 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
       });
       return;
     }
-    
+
     _testLaunchHappened = true;
 
     if (!mounted) return;
@@ -233,12 +844,12 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
     try {
       final result = await _repository.executeWorkspace(ws.id);
       if (mounted) {
-        Navigator.of(context).pop(); // Dismiss loading dialog
+        Navigator.of(context).pop();
         _showExecutionResultDialog(result, ws);
       }
     } catch (e) {
       if (mounted) {
-        Navigator.of(context).pop(); // Dismiss loading dialog
+        Navigator.of(context).pop();
         setState(() {
           _errorText = 'Failed to launch: $e';
           _isLaunching = false;
@@ -248,7 +859,7 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
   }
 
   void _showExecutionResultDialog(Map<String, dynamic> result, Workspace ws) {
-    final status = result['status'] as String;
+    final status = result['status'] as String? ?? 'ready';
     final isSuccess = status.toLowerCase() == 'success' || status.toLowerCase() == 'ready';
     final resourceResults = result['resource_results'] as Map<String, dynamic>? ?? {};
 
@@ -273,13 +884,13 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
           ],
         ),
         content: SizedBox(
-          width: 400,
+          width: 440,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                result['workspace_name'] ?? 'Workspace',
+                result['workspace_name'] ?? ws.name,
                 style: const TextStyle(color: AegisTheme.textSecondary, fontSize: 14),
               ),
               const SizedBox(height: 16),
@@ -288,9 +899,9 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
               if (resourceResults.isEmpty)
                 const Text('No resources executed.', style: TextStyle(color: AegisTheme.textSecondary)),
               ...resourceResults.values.map((res) {
-                final resStatus = res['status'] as String;
+                final resStatus = res['status'] as String? ?? '';
                 final resSuccess = resStatus.toLowerCase() == 'success' || resStatus.toLowerCase() == 'ready';
-                final resName = res['resource_name'] ?? 'Unknown Resource';
+                final resName = res['resource_name'] ?? 'Resource';
                 final resMsg = res['message'] ?? '';
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 12.0),
@@ -298,8 +909,12 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Icon(
-                        resSuccess ? Icons.check : (resStatus.toLowerCase() == 'skipped' ? Icons.skip_next : Icons.close),
-                        color: resSuccess ? Colors.green : (resStatus.toLowerCase() == 'skipped' ? Colors.grey : Colors.redAccent),
+                        resSuccess
+                            ? Icons.check
+                            : (resStatus.toLowerCase() == 'skipped' ? Icons.skip_next : Icons.close),
+                        color: resSuccess
+                            ? Colors.green
+                            : (resStatus.toLowerCase() == 'skipped' ? Colors.grey : Colors.redAccent),
                         size: 16,
                       ),
                       const SizedBox(width: 8),
@@ -334,9 +949,7 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () {
-              Navigator.of(context).pop(); // Dismiss dialog
-            },
+            onPressed: () => Navigator.of(context).pop(),
             style: TextButton.styleFrom(foregroundColor: AegisTheme.aegisBlue),
             child: const Text('Close'),
           ),
@@ -351,125 +964,421 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
     });
   }
 
+  // ---------------------------------------------------------------------------
+  // UI Helpers
+  // ---------------------------------------------------------------------------
+  String _getContextSummary(Resource res) {
+    final cfg = res.config;
+    final ctx = cfg['context'] as Map<String, dynamic>?;
+    if (ctx != null) {
+      final cType = ctx['context_type'] as String? ?? '';
+      switch (cType) {
+        case 'file_folder':
+        case 'folder':
+          final isF = ctx['is_folder'] == true || cfg['target_type'] == 'Folder';
+          final p = ctx['path'] ?? cfg['project_path'] ?? '';
+          return '${isF ? "Folder" : "File"}: $p';
+        case 'file':
+          return 'File: ${ctx['path'] ?? cfg['path'] ?? ''}';
+        case 'website':
+          return 'URL: ${ctx['url'] ?? cfg['url'] ?? ''}';
+        case 'browser_website':
+          final b = ctx['browser'] ?? cfg['browser'] ?? 'Browser';
+          final u = ctx['url'] ?? cfg['url'] ?? '';
+          return '$b -> $u';
+        case 'browser_profile_website':
+          final b = ctx['browser'] ?? cfg['browser'] ?? 'Browser';
+          final p = ctx['profile'] ?? cfg['profile'] ?? 'Default';
+          final u = ctx['url'] ?? cfg['url'] ?? '';
+          return '$b ($p) -> $u';
+        case 'browser_profile_group':
+          final b = ctx['browser'] ?? cfg['browser'] ?? 'Browser';
+          final p = ctx['profile'] ?? cfg['profile'] ?? 'Default';
+          final g = ctx['group_name'] ?? cfg['group_name'] ?? 'Tab Group';
+          return '$b ($p) -> Group: $g';
+        case 'virtual_machine':
+          return 'VM: ${ctx['vm_name'] ?? cfg['vm_name'] ?? ''}';
+        case 'vault':
+          return 'Vault: ${ctx['vault_name'] ?? cfg['vault_name'] ?? ''}';
+        case 'documents':
+          final docs = (ctx['documents'] as List?)?.join(', ') ?? '';
+          return 'Docs: $docs';
+      }
+    }
+
+    if (cfg.containsKey('project_path')) {
+      final t = cfg['target_type'] ?? 'Folder';
+      return '$t: ${cfg['project_path']}';
+    }
+    if (cfg.containsKey('url')) {
+      return 'URL: ${cfg['url']}';
+    }
+    if (cfg.containsKey('vm_name')) {
+      return 'VM: ${cfg['vm_name']}';
+    }
+    if (cfg.containsKey('app_path') || cfg.containsKey('executable')) {
+      return 'Application Only';
+    }
+    return res.resourceType;
+  }
+
+  IconData _getResourceIcon(Resource res) {
+    final cfg = res.config;
+    final ctx = cfg['context'] as Map<String, dynamic>?;
+    final cType = ctx != null ? (ctx['context_type'] as String?) : null;
+
+    if (cType == 'file_folder' || cType == 'folder') {
+      final isF = ctx?['is_folder'] == true || cfg['target_type'] == 'Folder';
+      return isF ? Icons.folder_outlined : Icons.insert_drive_file_outlined;
+    }
+    if (cType == 'file') return Icons.insert_drive_file_outlined;
+    if (cType == 'website' ||
+        cType == 'browser_website' ||
+        cType == 'browser_profile_website' ||
+        cType == 'browser_profile_group' ||
+        res.resourceType == 'website' ||
+        res.resourceType == 'browser_website') {
+      return Icons.public;
+    }
+    if (cType == 'virtual_machine') return Icons.computer;
+    if (cType == 'vault') return Icons.shield_outlined;
+    if (cType == 'documents') return Icons.library_books_outlined;
+    return Icons.widgets_outlined;
+  }
+
+  List<String> _validateResourcePreExecution(Resource res) {
+    final issues = <String>[];
+    final cfg = res.config;
+    final exec = (cfg['app_path'] ?? cfg['executable'] ?? '').toString().trim();
+    final ctx = cfg['context'] as Map<String, dynamic>?;
+    final ctxType = ctx != null ? (ctx['context_type'] as String? ?? 'none') : 'none';
+
+    if (exec.isEmpty && ctxType != 'website') {
+      issues.add('Executable path missing');
+    }
+
+    switch (ctxType) {
+      case 'file_folder':
+      case 'folder':
+      case 'file':
+        final p = (ctx?['path'] ?? cfg['project_path'] ?? cfg['path'] ?? '').toString().trim();
+        if (p.isEmpty) {
+          issues.add('Target file/folder path missing');
+        }
+        break;
+      case 'website':
+      case 'browser_website':
+      case 'browser_profile_website':
+        final u = (ctx?['url'] ?? cfg['url'] ?? '').toString().trim();
+        if (u.isEmpty) {
+          issues.add('Target URL missing');
+        }
+        break;
+      case 'browser_profile_group':
+        final urls = ctx?['urls'] as List?;
+        if (urls == null || urls.isEmpty) {
+          issues.add('Tab group URLs missing');
+        }
+        break;
+      case 'virtual_machine':
+        final vm = (ctx?['vm_name'] ?? cfg['vm_name'] ?? '').toString().trim();
+        if (vm.isEmpty) {
+          issues.add('Virtual machine identifier missing');
+        }
+        break;
+      case 'vault':
+        final vn = (ctx?['vault_name'] ?? cfg['vault_name'] ?? '').toString().trim();
+        if (vn.isEmpty) {
+          issues.add('Vault identifier missing');
+        }
+        break;
+      case 'documents':
+        final docs = ctx?['documents'] as List?;
+        if (docs == null || docs.isEmpty) {
+          issues.add('Document targets missing');
+        }
+        break;
+    }
+
+    return issues;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Build Method & Responsive Layout
+  // ---------------------------------------------------------------------------
   @override
   Widget build(BuildContext context) {
-    return PopScope(
-      canPop: false,
-      onPopInvoked: (didPop) async {
-        if (didPop) return;
-        await _handleBack();
-      },
-      child: Scaffold(
-        backgroundColor: AegisTheme.background,
-        appBar: AppBar(
-          backgroundColor: AegisTheme.surface,
-          elevation: 0,
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back, color: AegisTheme.textPrimary),
-            onPressed: _handleBack,
-          ),
-          title: Text(
-            _isNewWorkspace ? 'Create Workspace' : 'Edit Workspace',
-            style: const TextStyle(color: AegisTheme.textPrimary, fontWeight: FontWeight.w600),
-          ),
-          actions: [
-            if (_isLaunching)
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 16.0),
-                child: SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    valueColor: AlwaysStoppedAnimation<Color>(AegisTheme.aegisBlue),
+    final titleText = _isNewWorkspace ? 'Create Workspace' : 'Edit Workspace';
+
+    return AegisWindowFrame(
+      title: titleText,
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, result) async {
+          if (didPop) return;
+          await _handleBack();
+        },
+        child: Scaffold(
+          backgroundColor: AegisTheme.background,
+          appBar: AppBar(
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            leading: IconButton(
+              icon: const Icon(Icons.arrow_back, color: AegisTheme.textPrimary),
+              onPressed: _handleBack,
+            ),
+            title: Text(
+              titleText,
+              style: const TextStyle(color: AegisTheme.textPrimary, fontWeight: FontWeight.w600),
+            ),
+            actions: [
+              if (_isLaunching)
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16.0),
+                  child: SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      valueColor: AlwaysStoppedAnimation<Color>(AegisTheme.aegisBlue),
+                    ),
+                  ),
+                )
+              else
+                TextButton.icon(
+                  onPressed: _isSaving ? null : _handleLaunch,
+                  icon: const Icon(Icons.play_arrow, size: 18),
+                  label: const Text('Test Launch', style: TextStyle(fontWeight: FontWeight.bold)),
+                  style: TextButton.styleFrom(
+                    foregroundColor: AegisTheme.aegisBlue,
                   ),
                 ),
-              )
-            else
+              const SizedBox(width: 8),
               TextButton.icon(
-                onPressed: _isSaving ? null : _handleLaunch,
-                icon: const Icon(Icons.play_arrow, size: 18),
-                label: const Text('Test Launch', style: TextStyle(fontWeight: FontWeight.bold)),
+                onPressed: (_isSaving || _isLaunching) ? null : _handleSave,
+                icon: _isSaving
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          valueColor: AlwaysStoppedAnimation<Color>(AegisTheme.aegisBlue),
+                        ),
+                      )
+                    : const Icon(Icons.check, size: 18),
+                label: Text(
+                  _isSaving ? 'Saving...' : 'Save',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
                 style: TextButton.styleFrom(
                   foregroundColor: AegisTheme.aegisBlue,
                 ),
               ),
-            const SizedBox(width: 8),
-            TextButton.icon(
-              onPressed: (_isSaving || _isLaunching) ? null : _handleSave,
-              icon: _isSaving
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        valueColor: AlwaysStoppedAnimation<Color>(AegisTheme.aegisBlue),
-                      ),
-                    )
-                  : const Icon(Icons.check, size: 18),
-              label: Text(
-                _isSaving ? 'Saving...' : 'Save',
-                style: const TextStyle(fontWeight: FontWeight.bold),
-              ),
-              style: TextButton.styleFrom(
-                foregroundColor: AegisTheme.aegisBlue,
-              ),
-            ),
-            const SizedBox(width: 16),
-          ],
-        ),
-        body: SafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Divider(height: 1),
-              Expanded(
-                child: _buildForm(),
-              ),
+              const SizedBox(width: 16),
             ],
+          ),
+          body: SafeArea(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final isWide = constraints.maxWidth >= 900;
+                return SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1100),
+                      child: Form(
+                        key: _formKey,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (_errorText != null) ...[
+                              Container(
+                                padding: const EdgeInsets.all(12),
+                                margin: const EdgeInsets.only(bottom: 20),
+                                decoration: BoxDecoration(
+                                  color: Colors.redAccent.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: Colors.redAccent.withValues(alpha: 0.5)),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.error_outline, color: Colors.redAccent, size: 20),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Text(
+                                        _errorText!,
+                                        style: const TextStyle(color: Colors.redAccent),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            if (isWide)
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  // Left Column: Workspace Details + Resource Area
+                                  Expanded(
+                                    flex: 5,
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                                      children: [
+                                        _buildWorkspaceDetailsArea(),
+                                        const SizedBox(height: 24),
+                                        _buildResourceArea(),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 28),
+                                  // Right Column: Added Resources + Execution Flow
+                                  Expanded(
+                                    flex: 6,
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                                      children: [
+                                        _buildAddedResourcesArea(),
+                                        const SizedBox(height: 24),
+                                        _buildExecutionFlowArea(),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              )
+                            else
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  _buildWorkspaceDetailsArea(),
+                                  const SizedBox(height: 24),
+                                  _buildResourceArea(),
+                                  const SizedBox(height: 24),
+                                  _buildAddedResourcesArea(),
+                                  const SizedBox(height: 24),
+                                  _buildExecutionFlowArea(),
+                                ],
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
           ),
         ),
       ),
     );
   }
 
-  Widget _buildForm() {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(24.0),
-      child: Center(
-        child: Container(
-          constraints: const BoxConstraints(maxWidth: 800),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+  // ---------------------------------------------------------------------------
+  // Area 1: Workspace Details
+  // ---------------------------------------------------------------------------
+  Widget _buildWorkspaceDetailsArea() {
+    return Container(
+      padding: const EdgeInsets.all(20.0),
+      decoration: BoxDecoration(
+        color: AegisTheme.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.white10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.folder_special_outlined, size: 16, color: AegisTheme.aegisBlue),
+              SizedBox(width: 8),
+              Text(
+                'WORKSPACE DETAILS',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 1.2,
+                  color: AegisTheme.textSecondary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: _nameController,
+            style: const TextStyle(color: AegisTheme.textPrimary),
+            decoration: const InputDecoration(
+              labelText: 'Workspace Name',
+              hintText: 'e.g., Daily Engineering',
+              labelStyle: TextStyle(color: AegisTheme.textSecondary),
+              hintStyle: TextStyle(color: Colors.white24),
+              enabledBorder: OutlineInputBorder(
+                borderSide: BorderSide(color: Colors.white24),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderSide: BorderSide(color: AegisTheme.aegisBlue),
+              ),
+            ),
+            validator: (value) {
+              if (value == null || value.trim().isEmpty) {
+                return 'Workspace name is required';
+              }
+              return null;
+            },
+          ),
+          const SizedBox(height: 14),
+          TextFormField(
+            controller: _descriptionController,
+            style: const TextStyle(color: AegisTheme.textPrimary),
+            decoration: const InputDecoration(
+              labelText: 'Description (Optional)',
+              hintText: 'Briefly describe this workspace environment...',
+              labelStyle: TextStyle(color: AegisTheme.textSecondary),
+              hintStyle: TextStyle(color: Colors.white24),
+              enabledBorder: OutlineInputBorder(
+                borderSide: BorderSide(color: Colors.white24),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderSide: BorderSide(color: AegisTheme.aegisBlue),
+              ),
+            ),
+            maxLines: 2,
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Area 2: Resource Area (Inline Addition & Context Configuration)
+  // ---------------------------------------------------------------------------
+  Widget _buildResourceArea() {
+    return Container(
+      padding: const EdgeInsets.all(20.0),
+      decoration: BoxDecoration(
+        color: AegisTheme.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: _isAddingResource ? AegisTheme.aegisBlue.withValues(alpha: 0.6) : Colors.white10),
+      ),
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 250),
+        child: _isAddingResource ? _buildInlineResourceAdditionForm() : _buildResourceAreaNormalState(),
+      ),
+    );
+  }
+
+  Widget _buildResourceAreaNormalState() {
+    return Column(
+      key: const ValueKey('resource-normal-state'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Row(
               children: [
-                if (_errorText != null) ...[
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Colors.redAccent.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: Colors.redAccent.withValues(alpha: 0.5)),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.error_outline, color: Colors.redAccent, size: 20),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            _errorText!,
-                            style: const TextStyle(color: Colors.redAccent),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                ],
-                
+                Icon(Icons.add_circle_outline, size: 16, color: AegisTheme.aegisBlue),
+                SizedBox(width: 8),
                 Text(
-                  'WORKSPACE DETAILS',
+                  'RESOURCES',
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.bold,
@@ -477,168 +1386,1255 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
                     color: AegisTheme.textSecondary,
                   ),
                 ),
-                const SizedBox(height: 16),
-                
-                TextFormField(
-                  controller: _nameController,
-                  style: const TextStyle(color: AegisTheme.textPrimary),
-                  decoration: const InputDecoration(
-                    labelText: 'Workspace Name',
-                    hintText: 'e.g., My Workspace',
-                    labelStyle: TextStyle(color: AegisTheme.textSecondary),
-                    hintStyle: TextStyle(color: Colors.white24),
-                    enabledBorder: OutlineInputBorder(
-                      borderSide: BorderSide(color: Colors.white24),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderSide: BorderSide(color: AegisTheme.aegisBlue),
-                    ),
-                  ),
-                  validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return 'Workspace name is required';
-                    }
-                    return null;
-                  },
-                ),
-                
-                const SizedBox(height: 16),
-                
-                TextFormField(
-                  controller: _descriptionController,
-                  style: const TextStyle(color: AegisTheme.textPrimary),
-                  decoration: const InputDecoration(
-                    labelText: 'Description (Optional)',
-                    hintText: 'Briefly describe this workspace...',
-                    labelStyle: TextStyle(color: AegisTheme.textSecondary),
-                    hintStyle: TextStyle(color: Colors.white24),
-                    enabledBorder: OutlineInputBorder(
-                      borderSide: BorderSide(color: Colors.white24),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderSide: BorderSide(color: AegisTheme.aegisBlue),
-                    ),
-                  ),
-                  maxLines: 2,
-                ),
-                
-                const SizedBox(height: 32),
-                
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'RESOURCES',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 1.2,
-                        color: AegisTheme.textSecondary,
+              ],
+            ),
+            TextButton.icon(
+              onPressed: _openInlineResourceAddition,
+              icon: const Icon(Icons.add, size: 16),
+              label: Text(_resources.isEmpty ? 'Add Resource' : '+ Add More'),
+              style: TextButton.styleFrom(
+                foregroundColor: AegisTheme.aegisBlue,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16.0),
+          decoration: BoxDecoration(
+            color: AegisTheme.background.withValues(alpha: 0.5),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Colors.white10),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.layers_outlined, size: 22, color: AegisTheme.textSecondary),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      _resources.isEmpty
+                          ? 'Add Applications & Contexts'
+                          : '${_resources.length} resource${_resources.length == 1 ? '' : 's'} configured',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: AegisTheme.textPrimary,
                       ),
                     ),
-                    TextButton.icon(
-                      onPressed: _handleAddResource,
-                      icon: const Icon(Icons.add, size: 16),
-                      label: const Text('Add Resource'),
-                      style: TextButton.styleFrom(
-                        foregroundColor: AegisTheme.aegisBlue,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _resources.isEmpty
+                    ? 'Define applications, files, URLs, or environments inline without leaving this screen.'
+                    : 'Configure additional applications or multiple distinct contexts.',
+                style: const TextStyle(fontSize: 12, color: AegisTheme.textSecondary),
+              ),
+              const SizedBox(height: 14),
+              ElevatedButton.icon(
+                onPressed: _openInlineResourceAddition,
+                icon: const Icon(Icons.add, size: 16),
+                label: const Text('Add Resources'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AegisTheme.aegisBlue,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildInlineResourceAdditionForm() {
+    return Form(
+      key: _inlineFormKey,
+      child: Column(
+        key: const ValueKey('resource-inline-form'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Row(
+                  children: [
+                    const Icon(Icons.tune, size: 16, color: AegisTheme.aegisBlue),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'INLINE RESOURCE CONFIGURATION',
+                        style: GoogleFonts.lexend(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 1.1,
+                          color: AegisTheme.textPrimary,
+                        ),
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 16),
-                
-                if (_resources.isEmpty)
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(vertical: 48.0),
-                    decoration: BoxDecoration(
-                      color: AegisTheme.surface.withValues(alpha: 0.5),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: Colors.white10),
+              ),
+              IconButton(
+                icon: const Icon(Icons.close, size: 18, color: AegisTheme.textSecondary),
+                onPressed: _closeInlineResourceAddition,
+                tooltip: 'Cancel',
+                splashRadius: 18,
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+
+          // 1. Application Selection
+          const Text(
+            '1. SELECT APPLICATION',
+            style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.0, color: AegisTheme.textSecondary),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: TextFormField(
+                  controller: _appSearchController,
+                  style: const TextStyle(color: AegisTheme.textPrimary, fontSize: 13),
+                  onFieldSubmitted: (val) {
+                    if (val.trim().isNotEmpty && _selectedApp == null) {
+                      _onSelectManualApp(val.trim());
+                    }
+                  },
+                  decoration: InputDecoration(
+                    hintText: 'Search applications (e.g., Code, Chrome, Terminal)...',
+                    hintStyle: const TextStyle(color: Colors.white24, fontSize: 13),
+                    prefixIcon: const Icon(Icons.search, size: 16, color: AegisTheme.textSecondary),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    filled: true,
+                    fillColor: AegisTheme.background,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: const BorderSide(color: Colors.white24)),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: _pickManualExecutable,
+                icon: const Icon(Icons.folder_open, size: 14),
+                label: const Text('Browse .exe', style: TextStyle(fontSize: 12)),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AegisTheme.textPrimary,
+                  side: const BorderSide(color: Colors.white24),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                ),
+              ),
+            ],
+          ),
+
+          // Loading indicator while discovering
+          if (_isDiscovering) ...[
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 6.0),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2, valueColor: AlwaysStoppedAnimation(AegisTheme.aegisBlue)),
+                  ),
+                  SizedBox(width: 8),
+                  Text('Loading applications...', style: TextStyle(fontSize: 12, color: AegisTheme.textSecondary)),
+                ],
+              ),
+            ),
+          ],
+
+          // Discovered Apps Chips
+          if (_knownApps.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Builder(
+              builder: (context) {
+                final displayed = _appSearchController.text.trim().isEmpty ? _knownApps : _filteredApps;
+                if (displayed.isEmpty && _appSearchController.text.trim().isNotEmpty) {
+                  return const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 4.0),
+                    child: Text(
+                      'No matching applications found.',
+                      style: TextStyle(fontSize: 12, color: AegisTheme.textSecondary, fontStyle: FontStyle.italic),
                     ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(Icons.layers_clear, size: 48, color: AegisTheme.textSecondary.withValues(alpha: 0.5)),
-                        const SizedBox(height: 16),
-                        const Text(
-                          'No resources added yet',
-                          style: TextStyle(
-                            color: AegisTheme.textPrimary,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w500,
+                  );
+                }
+                return SizedBox(
+                  height: 38,
+                  child: ListView.builder(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: displayed.length,
+                    itemBuilder: (context, idx) {
+                      final app = displayed[idx];
+                      final isSelected = !_isManualExec && _selectedAppPath == app['executable_path'];
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 6.0),
+                        child: ChoiceChip(
+                          label: Text(
+                            app['display_name'] ?? 'App',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: isSelected ? Colors.white : AegisTheme.textSecondary,
+                              fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
+                            ),
+                          ),
+                          selected: isSelected,
+                          selectedColor: AegisTheme.aegisBlue,
+                          backgroundColor: AegisTheme.background,
+                          side: BorderSide(color: isSelected ? AegisTheme.aegisBlue : Colors.white10),
+                          onSelected: (selected) {
+                            if (selected) {
+                              _onSelectApp(app);
+                            } else {
+                              _clearSelectedApp();
+                            }
+                          },
+                        ),
+                      );
+                    },
+                  ),
+                );
+              },
+            ),
+          ],
+
+          if (_hasSelectedApp) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: AegisTheme.background,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: Colors.white10),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.check_circle, size: 14, color: Colors.greenAccent),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Selected: ${_selectedAppName ?? "Executable"} (${_manualExecController.text})',
+                      style: const TextStyle(fontSize: 12, color: AegisTheme.textSecondary),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  InkWell(
+                    onTap: _clearSelectedApp,
+                    child: const Padding(
+                      padding: EdgeInsets.all(2.0),
+                      child: Icon(Icons.close, size: 14, color: AegisTheme.textSecondary),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
+          // 2. Context Model Configuration (ONLY SHOWN WHEN APPLICATION IS SELECTED)
+          if (_hasSelectedApp) ...[
+            const SizedBox(height: 18),
+            const Text(
+              '2. CONFIGURE CONTEXT',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.0, color: AegisTheme.textSecondary),
+            ),
+            const SizedBox(height: 8),
+
+            // Context Type Selector Chips (Dynamically filtered based on Application Intelligence)
+            Builder(
+              builder: (context) {
+                final allowed = _computeSupportedContexts(_selectedApp);
+                final allChips = <String, Map<String, dynamic>>{
+                  'none': {'label': 'Application Only', 'icon': Icons.crop_square},
+                  'file_folder': {'label': 'File / Folder', 'icon': Icons.folder_outlined},
+                  'website': {'label': 'Website', 'icon': Icons.public},
+                  'browser_website': {'label': 'Browser + Website', 'icon': Icons.open_in_browser},
+                  'browser_profile_website': {'label': 'Browser + Profile + Website', 'icon': Icons.person_pin_outlined},
+                  'browser_profile_group': {'label': 'Browser + Profile + Group', 'icon': Icons.tab},
+                  'virtual_machine': {'label': 'Virtual Machine', 'icon': Icons.computer},
+                  'vault': {'label': 'Vault', 'icon': Icons.shield_outlined},
+                  'documents': {'label': 'Documents', 'icon': Icons.library_books_outlined},
+                };
+
+                return Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: allowed.map((typeKey) {
+                    final meta = allChips[typeKey] ?? {'label': typeKey, 'icon': Icons.extension};
+                    return _buildContextTypeChip(typeKey, meta['label'] as String, meta['icon'] as IconData);
+                  }).toList(),
+                );
+              },
+            ),
+            const SizedBox(height: 14),
+
+            // Dynamic Context Inputs
+            _buildDynamicContextInputs(),
+
+            const SizedBox(height: 16),
+
+            // Resource Name Input
+            TextFormField(
+              controller: _resourceNameController,
+              style: const TextStyle(color: AegisTheme.textPrimary, fontSize: 13),
+              decoration: const InputDecoration(
+                labelText: 'Resource Display Name',
+                hintText: 'e.g., VS Code (Frontend) or Chrome (Docs)',
+                labelStyle: TextStyle(color: AegisTheme.textSecondary, fontSize: 13),
+                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
+                focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: AegisTheme.aegisBlue)),
+              ),
+              validator: (value) {
+                if (value == null || value.trim().isEmpty) {
+                  return 'Resource name is required';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: 16),
+          ],
+
+          // Action Buttons
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              OutlinedButton(
+                onPressed: _closeInlineResourceAddition,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AegisTheme.textSecondary,
+                  side: const BorderSide(color: Colors.white24),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                ),
+                child: const Text('Cancel'),
+              ),
+              if (_hasSelectedApp) ...[
+                const SizedBox(width: 10),
+                ElevatedButton.icon(
+                  onPressed: _addResourceToWorkspace,
+                  icon: const Icon(Icons.add, size: 16),
+                  label: const Text('Add to Workspace'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AegisTheme.aegisBlue,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildContextTypeChip(String typeKey, String label, IconData icon) {
+    final isSelected = _selectedContextType == typeKey;
+    return ChoiceChip(
+      avatar: Icon(icon, size: 14, color: isSelected ? Colors.white : AegisTheme.textSecondary),
+      label: Text(label, style: TextStyle(fontSize: 11, color: isSelected ? Colors.white : AegisTheme.textSecondary)),
+      selected: isSelected,
+      selectedColor: AegisTheme.aegisBlue,
+      backgroundColor: AegisTheme.background,
+      side: BorderSide(color: isSelected ? AegisTheme.aegisBlue : Colors.white10),
+      onSelected: (selected) {
+        if (selected) {
+          setState(() {
+            _selectedContextType = typeKey;
+            _updateDefaultResourceName();
+          });
+        }
+      },
+    );
+  }
+
+  Widget _buildDynamicContextInputs() {
+    switch (_selectedContextType) {
+      case 'file_folder':
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                ChoiceChip(
+                  label: const Text('Folder Target', style: TextStyle(fontSize: 12)),
+                  avatar: Icon(Icons.folder, size: 14, color: _isFolder ? Colors.white : AegisTheme.textSecondary),
+                  selected: _isFolder,
+                  selectedColor: AegisTheme.aegisBlue,
+                  backgroundColor: AegisTheme.background,
+                  side: BorderSide(color: _isFolder ? AegisTheme.aegisBlue : Colors.white10),
+                  onSelected: (val) {
+                    if (val) {
+                      setState(() {
+                        _isFolder = true;
+                        _updateDefaultResourceName();
+                      });
+                    }
+                  },
+                ),
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  label: const Text('File Target', style: TextStyle(fontSize: 12)),
+                  avatar: Icon(Icons.insert_drive_file, size: 14, color: !_isFolder ? Colors.white : AegisTheme.textSecondary),
+                  selected: !_isFolder,
+                  selectedColor: AegisTheme.aegisBlue,
+                  backgroundColor: AegisTheme.background,
+                  side: BorderSide(color: !_isFolder ? AegisTheme.aegisBlue : Colors.white10),
+                  onSelected: (val) {
+                    if (val) {
+                      setState(() {
+                        _isFolder = false;
+                        _updateDefaultResourceName();
+                      });
+                    }
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextFormField(
+              controller: _contextPathController,
+              style: const TextStyle(color: AegisTheme.textPrimary, fontSize: 13),
+              decoration: InputDecoration(
+                labelText: _isFolder ? 'Folder Path' : 'File Path',
+                hintText: _isFolder ? r'C:\workspace\project' : r'C:\docs\config.json',
+                labelStyle: const TextStyle(color: AegisTheme.textSecondary, fontSize: 13),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                enabledBorder: const OutlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
+                focusedBorder: const OutlineInputBorder(borderSide: BorderSide(color: AegisTheme.aegisBlue)),
+              ),
+              onChanged: (_) => _updateDefaultResourceName(),
+              validator: (v) => (v == null || v.trim().isEmpty) ? 'Path is required' : null,
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () => _pickContextPath(folderOnly: true),
+                  icon: const Icon(Icons.folder_open, size: 14),
+                  label: const Text('Browse Folder', style: TextStyle(fontSize: 12)),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AegisTheme.textPrimary,
+                    side: const BorderSide(color: Colors.white24),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  onPressed: () => _pickContextPath(folderOnly: false),
+                  icon: const Icon(Icons.insert_drive_file_outlined, size: 14),
+                  label: const Text('Browse File', style: TextStyle(fontSize: 12)),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AegisTheme.textPrimary,
+                    side: const BorderSide(color: Colors.white24),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        );
+
+      case 'website':
+        return TextFormField(
+          controller: _contextUrlController,
+          style: const TextStyle(color: AegisTheme.textPrimary, fontSize: 13),
+          decoration: const InputDecoration(
+            labelText: 'Website URL',
+            hintText: 'https://github.com or https://localhost:3000',
+            labelStyle: TextStyle(color: AegisTheme.textSecondary, fontSize: 13),
+            contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
+            focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: AegisTheme.aegisBlue)),
+          ),
+          onChanged: (_) => _updateDefaultResourceName(),
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'URL is required' : null,
+        );
+
+      case 'browser_website':
+        return Column(
+          children: [
+            DropdownButtonFormField<String>(
+              value: _availableBrowsers.contains(_contextBrowserController.text)
+                  ? _contextBrowserController.text
+                  : (_availableBrowsers.isNotEmpty ? _availableBrowsers.first : null),
+              dropdownColor: AegisTheme.surface,
+              style: const TextStyle(color: AegisTheme.textPrimary, fontSize: 13),
+              decoration: const InputDecoration(
+                labelText: 'Browser',
+                labelStyle: TextStyle(color: AegisTheme.textSecondary, fontSize: 13),
+                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
+              ),
+              items: _availableBrowsers
+                  .map((b) => DropdownMenuItem(value: b, child: Text(b)))
+                  .toList(),
+              onChanged: (val) {
+                if (val != null) {
+                  setState(() {
+                    _contextBrowserController.text = val;
+                  });
+                }
+              },
+            ),
+            const SizedBox(height: 10),
+            TextFormField(
+              controller: _contextUrlController,
+              style: const TextStyle(color: AegisTheme.textPrimary, fontSize: 13),
+              decoration: const InputDecoration(
+                labelText: 'Target URL',
+                hintText: 'https://...',
+                labelStyle: TextStyle(color: AegisTheme.textSecondary, fontSize: 13),
+                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
+              ),
+              onChanged: (_) => _updateDefaultResourceName(),
+              validator: (v) => (v == null || v.trim().isEmpty) ? 'URL is required' : null,
+            ),
+          ],
+        );
+
+      case 'browser_profile_website':
+        return Column(
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: DropdownButtonFormField<String>(
+                    value: _availableBrowsers.contains(_contextBrowserController.text)
+                        ? _contextBrowserController.text
+                        : (_availableBrowsers.isNotEmpty ? _availableBrowsers.first : null),
+                    dropdownColor: AegisTheme.surface,
+                    style: const TextStyle(color: AegisTheme.textPrimary, fontSize: 13),
+                    decoration: const InputDecoration(
+                      labelText: 'Browser',
+                      labelStyle: TextStyle(color: AegisTheme.textSecondary, fontSize: 13),
+                      contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
+                    ),
+                    items: _availableBrowsers
+                        .map((b) => DropdownMenuItem(value: b, child: Text(b)))
+                        .toList(),
+                    onChanged: (val) {
+                      if (val != null) {
+                        setState(() {
+                          _contextBrowserController.text = val;
+                        });
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 2,
+                  child: TextFormField(
+                    controller: _contextProfileController,
+                    style: const TextStyle(color: AegisTheme.textPrimary, fontSize: 13),
+                    decoration: const InputDecoration(
+                      labelText: 'Profile',
+                      hintText: 'Default / Profile 1',
+                      labelStyle: TextStyle(color: AegisTheme.textSecondary, fontSize: 13),
+                      contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextFormField(
+              controller: _contextUrlController,
+              style: const TextStyle(color: AegisTheme.textPrimary, fontSize: 13),
+              decoration: const InputDecoration(
+                labelText: 'Target URL',
+                hintText: 'https://...',
+                labelStyle: TextStyle(color: AegisTheme.textSecondary, fontSize: 13),
+                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
+              ),
+              onChanged: (_) => _updateDefaultResourceName(),
+              validator: (v) => (v == null || v.trim().isEmpty) ? 'URL is required' : null,
+            ),
+          ],
+        );
+
+      case 'browser_profile_group':
+        return Column(
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: DropdownButtonFormField<String>(
+                    value: _availableBrowsers.contains(_contextBrowserController.text)
+                        ? _contextBrowserController.text
+                        : (_availableBrowsers.isNotEmpty ? _availableBrowsers.first : null),
+                    dropdownColor: AegisTheme.surface,
+                    style: const TextStyle(color: AegisTheme.textPrimary, fontSize: 13),
+                    decoration: const InputDecoration(
+                      labelText: 'Browser',
+                      labelStyle: TextStyle(color: AegisTheme.textSecondary, fontSize: 13),
+                      contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
+                    ),
+                    items: _availableBrowsers
+                        .map((b) => DropdownMenuItem(value: b, child: Text(b)))
+                        .toList(),
+                    onChanged: (val) {
+                      if (val != null) {
+                        setState(() {
+                          _contextBrowserController.text = val;
+                        });
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 2,
+                  child: TextFormField(
+                    controller: _contextProfileController,
+                    style: const TextStyle(color: AegisTheme.textPrimary, fontSize: 13),
+                    decoration: const InputDecoration(
+                      labelText: 'Profile',
+                      hintText: 'Default',
+                      labelStyle: TextStyle(color: AegisTheme.textSecondary, fontSize: 13),
+                      contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextFormField(
+              controller: _contextTabGroupController,
+              style: const TextStyle(color: AegisTheme.textPrimary, fontSize: 13),
+              decoration: const InputDecoration(
+                labelText: 'Tab Group Name',
+                hintText: 'e.g., Daily Monitoring or Project Docs',
+                labelStyle: TextStyle(color: AegisTheme.textSecondary, fontSize: 13),
+                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
+              ),
+              onChanged: (_) => _updateDefaultResourceName(),
+            ),
+            const SizedBox(height: 10),
+            TextFormField(
+              controller: _contextGroupUrlsController,
+              style: const TextStyle(color: AegisTheme.textPrimary, fontSize: 13),
+              decoration: const InputDecoration(
+                labelText: 'Tab URLs (One per line or semicolon separated)',
+                hintText: "https://github.com\nhttps://google.com",
+                labelStyle: TextStyle(color: AegisTheme.textSecondary, fontSize: 13),
+                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
+              ),
+              maxLines: 2,
+              validator: (v) => (v == null || v.trim().isEmpty) ? 'At least one URL is required' : null,
+            ),
+          ],
+        );
+
+      case 'virtual_machine':
+        return TextFormField(
+          controller: _contextVmController,
+          style: const TextStyle(color: AegisTheme.textPrimary, fontSize: 13),
+          decoration: const InputDecoration(
+            labelText: 'Virtual Machine Name / Identifier',
+            hintText: 'e.g., Ubuntu-Dev or Win11-Test',
+            labelStyle: TextStyle(color: AegisTheme.textSecondary, fontSize: 13),
+            contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
+          ),
+          onChanged: (_) => _updateDefaultResourceName(),
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'VM name is required' : null,
+        );
+
+      case 'vault':
+        return Column(
+          children: [
+            TextFormField(
+              controller: _contextVaultNameController,
+              style: const TextStyle(color: AegisTheme.textPrimary, fontSize: 13),
+              decoration: const InputDecoration(
+                labelText: 'Vault Name',
+                hintText: 'e.g., Work Vault or Personal Knowledge',
+                labelStyle: TextStyle(color: AegisTheme.textSecondary, fontSize: 13),
+                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
+              ),
+              onChanged: (_) => _updateDefaultResourceName(),
+              validator: (v) => (v == null || v.trim().isEmpty) ? 'Vault name is required' : null,
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _contextVaultPathController,
+                    style: const TextStyle(color: AegisTheme.textPrimary, fontSize: 13),
+                    decoration: const InputDecoration(
+                      labelText: 'Vault Path (Optional)',
+                      hintText: r'C:\vaults\work',
+                      labelStyle: TextStyle(color: AegisTheme.textSecondary, fontSize: 13),
+                      contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final path = await FilePicker.platform.getDirectoryPath(dialogTitle: 'Select Vault Folder');
+                    if (path != null) {
+                      setState(() {
+                        _contextVaultPathController.text = path;
+                      });
+                    }
+                  },
+                  icon: const Icon(Icons.folder_open, size: 14),
+                  label: const Text('Browse', style: TextStyle(fontSize: 12)),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AegisTheme.textPrimary,
+                    side: const BorderSide(color: Colors.white24),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        );
+
+      case 'documents':
+        return TextFormField(
+          controller: _contextDocumentsController,
+          style: const TextStyle(color: AegisTheme.textPrimary, fontSize: 13),
+          decoration: const InputDecoration(
+            labelText: 'Document Paths (Semicolon or newline separated)',
+            hintText: r'C:\docs\spec.pdf; C:\docs\diagram.png',
+            labelStyle: TextStyle(color: AegisTheme.textSecondary, fontSize: 13),
+            contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
+          ),
+          maxLines: 2,
+        );
+
+      case 'none':
+      default:
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: AegisTheme.background,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: const Row(
+            children: [
+              Icon(Icons.info_outline, size: 14, color: AegisTheme.textSecondary),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Application will launch without any specific file or contextual arguments.',
+                  style: TextStyle(fontSize: 12, color: AegisTheme.textSecondary),
+                ),
+              ),
+            ],
+          ),
+        );
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Area 3: Added Resources (Workspace Resource Inventory & Reordering)
+  // ---------------------------------------------------------------------------
+  Widget _buildAddedResourcesArea() {
+    return Container(
+      padding: const EdgeInsets.all(20.0),
+      decoration: BoxDecoration(
+        color: AegisTheme.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.white10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.layers, size: 16, color: AegisTheme.aegisBlue),
+                  SizedBox(width: 8),
+                  Text(
+                    'ADDED RESOURCES',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 1.2,
+                      color: AegisTheme.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: AegisTheme.background,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.white10),
+                ),
+                child: Text(
+                  '${_resources.length} member${_resources.length == 1 ? '' : 's'}',
+                  style: const TextStyle(fontSize: 11, color: AegisTheme.textSecondary),
+                ),
+              ),
+            ],
+          ),
+          if (_resources.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            const Text(
+              'Drag handle to reorder sequence',
+              style: TextStyle(fontSize: 11, color: AegisTheme.textSecondary),
+            ),
+          ],
+          const SizedBox(height: 16),
+          if (_resources.isEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 36.0, horizontal: 16.0),
+              decoration: BoxDecoration(
+                color: AegisTheme.background.withValues(alpha: 0.4),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.white10),
+              ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.layers_clear, size: 40, color: AegisTheme.textSecondary.withValues(alpha: 0.5)),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'No resources added yet',
+                    style: TextStyle(
+                      color: AegisTheme.textPrimary,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Click "Add Resource" to define what belongs to this workspace.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: AegisTheme.textSecondary,
+                      fontSize: 13,
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            ReorderableListView.builder(
+              buildDefaultDragHandles: false,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: _resources.length,
+              onReorder: (oldIndex, newIndex) {
+                setState(() {
+                  if (newIndex > oldIndex) {
+                    newIndex -= 1;
+                  }
+                  final item = _resources.removeAt(oldIndex);
+                  _resources.insert(newIndex, item);
+                  _isDirty = true;
+                });
+              },
+              itemBuilder: (context, index) {
+                final resource = _resources[index];
+                return Container(
+                  key: ValueKey(resource.id),
+                  margin: const EdgeInsets.only(bottom: 8.0),
+                  padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 10.0),
+                  decoration: BoxDecoration(
+                    color: AegisTheme.background,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.white10),
+                  ),
+                  child: Row(
+                    children: [
+                      ReorderableDragStartListener(
+                        index: index,
+                        child: const MouseRegion(
+                          cursor: SystemMouseCursors.grab,
+                          child: Padding(
+                            padding: EdgeInsets.only(right: 10.0),
+                            child: Icon(Icons.drag_handle, color: AegisTheme.textSecondary, size: 20),
                           ),
                         ),
-                        const SizedBox(height: 8),
-                        const Text(
-                          'Click "Add Resource" to define what belongs to this workspace.',
-                          style: TextStyle(
-                            color: AegisTheme.textSecondary,
-                            fontSize: 14,
+                      ),
+                      Container(
+                        width: 22,
+                        height: 22,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: AegisTheme.aegisBlue.withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(11),
+                          border: Border.all(color: AegisTheme.aegisBlue.withValues(alpha: 0.5)),
+                        ),
+                        child: Text(
+                          '${index + 1}',
+                          style: const TextStyle(
+                            color: AegisTheme.aegisBlue,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
                           ),
                         ),
-                      ],
-                    ),
-                  )
-                else
-                  ListView.separated(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: _resources.length,
-                    separatorBuilder: (context, index) => const SizedBox(height: 8),
-                    itemBuilder: (context, index) {
-                      final resource = _resources[index];
-                      return Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
+                      ),
+                      const SizedBox(width: 10),
+                      Container(
+                        padding: const EdgeInsets.all(6),
                         decoration: BoxDecoration(
                           color: AegisTheme.surface,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: Colors.white10),
+                          borderRadius: BorderRadius.circular(6),
                         ),
-                        child: Row(
+                        child: Icon(
+                          _getResourceIcon(resource),
+                          color: AegisTheme.aegisBlue,
+                          size: 16,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Container(
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                color: AegisTheme.background,
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Icon(
-                                Icons.widgets_outlined,
-                                color: AegisTheme.aegisBlue,
-                                size: 20,
+                            Text(
+                              resource.name,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                                color: AegisTheme.textPrimary,
                               ),
                             ),
-                            const SizedBox(width: 16),
-                            Expanded(
+                            const SizedBox(height: 2),
+                            Text(
+                              _getContextSummary(resource),
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: AegisTheme.textSecondary,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 18),
+                        onPressed: () {
+                          setState(() {
+                            _resources.removeAt(index);
+                            _isDirty = true;
+                          });
+                        },
+                        splashRadius: 18,
+                        tooltip: 'Remove Resource',
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Area 4: Execution Flow (Dependency & Execution Tree Visualization)
+  // ---------------------------------------------------------------------------
+  Widget _buildExecutionFlowArea() {
+    final hasResources = _resources.isNotEmpty;
+    bool anyResourceHasIssues = false;
+    for (final res in _resources) {
+      if (_validateResourcePreExecution(res).isNotEmpty) {
+        anyResourceHasIssues = true;
+        break;
+      }
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(20.0),
+      decoration: BoxDecoration(
+        color: AegisTheme.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.white10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.account_tree_outlined, size: 16, color: AegisTheme.aegisBlue),
+                  SizedBox(width: 8),
+                  Text(
+                    'EXECUTION FLOW',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 1.2,
+                      color: AegisTheme.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: anyResourceHasIssues
+                      ? Colors.amberAccent.withValues(alpha: 0.15)
+                      : (hasResources
+                          ? Colors.greenAccent.withValues(alpha: 0.15)
+                          : AegisTheme.background),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: anyResourceHasIssues
+                        ? Colors.amberAccent.withValues(alpha: 0.5)
+                        : (hasResources ? Colors.greenAccent.withValues(alpha: 0.5) : Colors.white10),
+                  ),
+                ),
+                child: Text(
+                  anyResourceHasIssues
+                      ? 'Pre-Execution Warnings'
+                      : (hasResources ? 'Execution Tree Ready' : 'Empty Flow'),
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    color: anyResourceHasIssues
+                        ? Colors.amberAccent
+                        : (hasResources ? Colors.greenAccent : AegisTheme.textSecondary),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Structural execution tree representing stage sequencing, dependencies, and configuration validation.',
+            style: TextStyle(fontSize: 11, color: AegisTheme.textSecondary),
+          ),
+          const SizedBox(height: 16),
+
+          if (!hasResources)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 28.0, horizontal: 16.0),
+              decoration: BoxDecoration(
+                color: AegisTheme.background.withValues(alpha: 0.3),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.white10),
+              ),
+              child: const Center(
+                child: Text(
+                  'Execution sequence will be displayed here once resources are added.',
+                  style: TextStyle(fontSize: 12, color: AegisTheme.textSecondary),
+                ),
+              ),
+            )
+          else ...[
+            // Root Workspace Node in Tree
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 10.0),
+              decoration: BoxDecoration(
+                color: AegisTheme.background,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: AegisTheme.aegisBlue.withValues(alpha: 0.4)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.hub, size: 16, color: AegisTheme.aegisBlue),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _nameController.text.trim().isNotEmpty
+                          ? 'Workspace Root: ${_nameController.text.trim()}'
+                          : 'Workspace Root (Execution Pipeline)',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AegisTheme.textPrimary,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: AegisTheme.aegisBlue.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      '${_resources.length} Stages',
+                      style: const TextStyle(color: AegisTheme.aegisBlue, fontSize: 10, fontWeight: FontWeight.w500),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+
+            // Execution Stage Nodes (Tree Hierarchy)
+            ...List.generate(_resources.length, (index) {
+              final res = _resources[index];
+              final issues = _validateResourcePreExecution(res);
+              final hasIssues = issues.isNotEmpty;
+              final isLast = index == _resources.length - 1;
+
+              return Padding(
+                padding: const EdgeInsets.only(left: 8.0, bottom: 8.0),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Visual Tree Connector Line
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10.0, right: 8.0),
+                      child: Text(
+                        isLast ? '└──' : '├──',
+                        style: GoogleFonts.firaCode(
+                          color: AegisTheme.aegisBlue.withValues(alpha: 0.6),
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+
+                    // Stage Node Card
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(12.0),
+                        decoration: BoxDecoration(
+                          color: AegisTheme.background,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: hasIssues ? Colors.amberAccent.withValues(alpha: 0.4) : Colors.white10,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // Node Header: Stage & Status
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Row(
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: AegisTheme.aegisBlue.withValues(alpha: 0.2),
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: Text(
+                                        'Stage ${index + 1}',
+                                        style: const TextStyle(
+                                          color: AegisTheme.aegisBlue,
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      res.name,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: AegisTheme.textPrimary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                Row(
+                                  children: [
+                                    Icon(
+                                      hasIssues ? Icons.warning_amber_rounded : Icons.check_circle_outline,
+                                      size: 13,
+                                      color: hasIssues ? Colors.amberAccent : Colors.greenAccent,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      hasIssues ? 'Validation Issue' : 'Ready',
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w500,
+                                        color: hasIssues ? Colors.amberAccent : Colors.greenAccent,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+
+                            // Tree Sub-Branches (Context, Action, Dependency)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 4.0),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                    resource.name,
-                                    style: const TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w500,
-                                      color: AegisTheme.textPrimary,
-                                    ),
+                                  Row(
+                                    children: [
+                                      Text(
+                                        '├─ Context: ',
+                                        style: GoogleFonts.firaCode(fontSize: 11, color: AegisTheme.textSecondary),
+                                      ),
+                                      Expanded(
+                                        child: Text(
+                                          _getContextSummary(res),
+                                          style: const TextStyle(fontSize: 11, color: AegisTheme.textPrimary),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                   const SizedBox(height: 2),
                                   Row(
                                     children: [
                                       Text(
-                                        'Type: ${resource.resourceType}',
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          color: AegisTheme.textSecondary,
+                                        '├─ Dependency: ',
+                                        style: GoogleFonts.firaCode(fontSize: 11, color: AegisTheme.textSecondary),
+                                      ),
+                                      Expanded(
+                                        child: Text(
+                                          index == 0 ? 'None (Initial Stage)' : 'Depends on Stage $index (${_resources[index - 1].name})',
+                                          style: const TextStyle(fontSize: 11, color: AegisTheme.textSecondary),
+                                          overflow: TextOverflow.ellipsis,
                                         ),
                                       ),
-                                      const SizedBox(width: 12),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Row(
+                                    children: [
                                       Text(
-                                        'State: ${resource.desiredState}',
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          color: AegisTheme.textSecondary,
+                                        '└─ Planning: ',
+                                        style: GoogleFonts.firaCode(fontSize: 11, color: AegisTheme.textSecondary),
+                                      ),
+                                      const Expanded(
+                                        child: Text(
+                                          'Context-Aware Launch & Reconciliation',
+                                          style: TextStyle(fontSize: 11, color: AegisTheme.textSecondary),
+                                          overflow: TextOverflow.ellipsis,
                                         ),
                                       ),
                                     ],
@@ -646,26 +2642,41 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
                                 ],
                               ),
                             ),
-                            IconButton(
-                              icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 20),
-                              onPressed: () {
-                                setState(() {
-                                  _resources.removeAt(index);
-                                  _isDirty = true;
-                                });
-                              },
-                              splashRadius: 24,
-                              tooltip: 'Remove Resource',
-                            ),
+
+                            // Pre-execution issue warnings
+                            if (hasIssues) ...[
+                              const SizedBox(height: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: Colors.amberAccent.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(color: Colors.amberAccent.withValues(alpha: 0.3)),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.info_outline, size: 12, color: Colors.amberAccent),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        'Notice: ${issues.join("; ")}',
+                                        style: const TextStyle(color: Colors.amberAccent, fontSize: 10),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ],
                         ),
-                      );
-                    },
-                  ),
-              ],
-            ),
-          ),
-        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
+        ],
       ),
     );
   }

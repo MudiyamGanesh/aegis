@@ -1,5 +1,13 @@
 from .dependency_resolver import DependencyResolver, DependencyResolutionError
-from .planner import ExecutionPlanner, ExecutionPlan, ExecutionStep, ExecutionPlanningError
+from .planner import (
+    ExecutionPlanner,
+    ExecutionPlan,
+    ExecutionStep,
+    ExecutionPlanningError,
+    StepExecutionDisposition,
+    PlannedExecutionDisposition,
+    PlannedExecutionState
+)
 from .retry import RetryEvaluator, RetryDecision, RetryOutcome
 from .orchestrator import (
     ExecutionOrchestrator,
@@ -16,6 +24,9 @@ __all__ = [
     "ExecutionPlan",
     "ExecutionStep",
     "ExecutionPlanningError",
+    "StepExecutionDisposition",
+    "PlannedExecutionDisposition",
+    "PlannedExecutionState",
     "RetryEvaluator",
     "RetryDecision",
     "RetryOutcome",

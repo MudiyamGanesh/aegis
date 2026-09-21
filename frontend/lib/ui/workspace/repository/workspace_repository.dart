@@ -218,6 +218,22 @@ class WorkspaceRepository {
     }
   }
 
+  Future<List<Map<String, dynamic>>> getCapableApps(String targetType, String capability, {String? targetPath}) async {
+    try {
+      String url = '$_baseUrl/registry/apps/capable?target_type=$targetType&capability=$capability';
+      if (targetPath != null && targetPath.isNotEmpty) {
+        url += '&target_path=${Uri.encodeQueryComponent(targetPath)}';
+      }
+      final response = await http.get(Uri.parse(url));
+      if (response.statusCode == 200) {
+        return List<Map<String, dynamic>>.from(json.decode(response.body));
+      }
+      return [];
+    } catch (e) {
+      return [];
+    }
+  }
+
   Future<List<Map<String, dynamic>>> discoverApps() async {
     try {
       final response = await http.get(Uri.parse('$_baseUrl/registry/apps/discover'));

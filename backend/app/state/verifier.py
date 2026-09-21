@@ -1,9 +1,11 @@
 from enum import Enum
 from dataclasses import dataclass
+from typing import Optional
 from app.domain.resource import Resource
 from app.domain.state import CurrentState, DesiredState
 from app.state.detector import ResourceDetector, StateDetectionError
 from app.state.comparator import StateComparator
+from app.domain.runtime_state import ContextRuntimeStatus
 
 
 class VerificationStatus(str, Enum):
@@ -16,6 +18,7 @@ class VerificationResult:
     status: VerificationStatus
     current_state: CurrentState
     desired_state: DesiredState
+    reason: Optional[str] = None
     
     @property
     def is_verified(self) -> bool:
@@ -60,9 +63,22 @@ class ResourceVerifier:
         comparison_result = StateComparator.compare(current_state, resource.desired_state)
         
         status = VerificationStatus.VERIFIED if comparison_result.is_satisfied else VerificationStatus.VERIFICATION_FAILED
+        reason = None if comparison_result.is_satisfied else f"Current state {current_state} does not satisfy desired state {resource.desired_state}."
+
+        # An Application + Context resource is satisfied ONLY when its configured Context is confirmed active (CONTEXT_MATCH)
+        if resource.get_context() is not None:
+            if status == VerificationStatus.VERIFIED:
+                context_state = await self._detector.detect_context_state(resource)
+                if context_state is None:
+                    status = VerificationStatus.VERIFICATION_FAILED
+                    reason = "Context verification failed: runtime context state could not be detected (returned None)."
+                elif context_state.status != ContextRuntimeStatus.CONTEXT_MATCH:
+                    status = VerificationStatus.VERIFICATION_FAILED
+                    reason = f"Context verification failed: status is '{context_state.status.value}' (expected CONTEXT_MATCH)."
         
         return VerificationResult(
             status=status,
             current_state=current_state,
-            desired_state=resource.desired_state
+            desired_state=resource.desired_state,
+            reason=reason
         )
