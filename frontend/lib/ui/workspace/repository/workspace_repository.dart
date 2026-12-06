@@ -4,7 +4,44 @@ import 'package:http/http.dart' as http;
 import '../models/workspace_models.dart';
 
 class WorkspaceRepository {
-  final String _baseUrl = 'http://127.0.0.1:8000';
+  static String backendBaseUrl = 'http://127.0.0.1:8000';
+  static final List<String> recentWorkspaceIds = [];
+
+  String get _baseUrl => backendBaseUrl;
+
+  String webSocketEventsUrl(String workspaceId) {
+    final uri = Uri.parse(_baseUrl);
+    final wsScheme = uri.scheme == 'https' ? 'wss' : 'ws';
+    return '$wsScheme://${uri.authority}/workspaces/$workspaceId/events';
+  }
+
+  void recordRecentWorkspace(String workspaceId) {
+    recentWorkspaceIds.remove(workspaceId);
+    recentWorkspaceIds.insert(0, workspaceId);
+    if (recentWorkspaceIds.length > 5) {
+      recentWorkspaceIds.removeRange(5, recentWorkspaceIds.length);
+    }
+  }
+
+  Future<Map<String, dynamic>> getHealth() async {
+    final response = await http.get(Uri.parse('$_baseUrl/health')).timeout(
+      const Duration(seconds: 3),
+    );
+    if (response.statusCode == 200) {
+      return json.decode(response.body) as Map<String, dynamic>;
+    }
+    throw Exception('Health check failed: ${response.statusCode}');
+  }
+
+  Future<Map<String, dynamic>> getDiagnostics() async {
+    final response = await http.get(Uri.parse('$_baseUrl/diagnostics')).timeout(
+      const Duration(seconds: 5),
+    );
+    if (response.statusCode == 200) {
+      return json.decode(response.body) as Map<String, dynamic>;
+    }
+    throw Exception('Diagnostics failed: ${response.statusCode}');
+  }
 
   String _extractErrorMessage(http.Response response, String defaultMessage) {
     try {

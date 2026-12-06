@@ -6,6 +6,8 @@ import 'models/workspace_models.dart';
 import 'repository/workspace_repository.dart';
 import 'workspace_details_screen.dart';
 import 'workspace_editor_screen.dart';
+import 'workspace_execution_screen.dart';
+import 'diagnostics_screen.dart';
 import '../window/aegis_window_frame.dart';
 import '../window/aegis_window_service.dart';
 
@@ -21,6 +23,7 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
   List<Workspace> _workspaces = [];
   bool _isLoading = true;
   bool _hasError = false;
+  bool _backendConnected = false;
 
   @override
   void initState() {
@@ -36,14 +39,22 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
     
     try {
       final workspaces = await _repository.getWorkspaces();
+      bool healthy = true;
+      try {
+        await _repository.getHealth();
+      } catch (_) {
+        healthy = false;
+      }
       setState(() {
         _workspaces = workspaces;
+        _backendConnected = healthy;
         _isLoading = false;
       });
     } catch (e) {
       setState(() {
         _isLoading = false;
         _hasError = true;
+        _backendConnected = false;
       });
       _showSnackbar('Failed to load workspaces');
     }
@@ -70,130 +81,13 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
   }
 
   Future<void> _handleLaunch(Workspace workspace) async {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => AlertDialog(
-        backgroundColor: AegisTheme.surface,
-        content: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const CircularProgressIndicator(valueColor: AlwaysStoppedAnimation<Color>(AegisTheme.aegisBlue)),
-            const SizedBox(width: 16),
-            Text('Launching ${workspace.name}...', style: const TextStyle(color: AegisTheme.textPrimary)),
-          ],
-        ),
-      ),
+    await AegisWindowService.instance.openManagementRoute(
+      context,
+      WorkspaceExecutionScreen(workspace: workspace),
     );
-
-    try {
-      final result = await _repository.executeWorkspace(workspace.id);
-      if (mounted) {
-        Navigator.of(context).pop(); // Dismiss loading dialog
-        _showExecutionResultDialog(result);
-      }
-    } catch (e) {
-      if (mounted) {
-        Navigator.of(context).pop(); // Dismiss loading dialog
-        _showSnackbar('Failed to launch: $e');
-      }
+    if (mounted) {
+      _loadWorkspaces();
     }
-  }
-
-  void _showExecutionResultDialog(Map<String, dynamic> result) {
-    final status = result['status'] as String;
-    final isSuccess = status.toLowerCase() == 'success' || status.toLowerCase() == 'ready';
-    final resourceResults = result['resource_results'] as Map<String, dynamic>? ?? {};
-
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: AegisTheme.surface,
-        title: Row(
-          children: [
-            Icon(
-              isSuccess ? Icons.check_circle : Icons.error,
-              color: isSuccess ? Colors.green : Colors.redAccent,
-            ),
-            const SizedBox(width: 8),
-            Text(
-              'Workspace: ${isSuccess ? "READY" : "FAILED"}',
-              style: GoogleFonts.lexend(
-                color: AegisTheme.textPrimary,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-        content: SizedBox(
-          width: 400,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                result['workspace_name'] ?? 'Workspace',
-                style: const TextStyle(color: AegisTheme.textSecondary, fontSize: 14),
-              ),
-              const SizedBox(height: 16),
-              const Divider(),
-              const SizedBox(height: 8),
-              if (resourceResults.isEmpty)
-                const Text('No resources executed.', style: TextStyle(color: AegisTheme.textSecondary)),
-              ...resourceResults.values.map((res) {
-                final resStatus = res['status'] as String;
-                final resSuccess = resStatus.toLowerCase() == 'success' || resStatus.toLowerCase() == 'ready';
-                final resName = res['resource_name'] ?? 'Unknown Resource';
-                final resMsg = res['message'] ?? '';
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 12.0),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(
-                        resSuccess ? Icons.check : (resStatus.toLowerCase() == 'skipped' ? Icons.skip_next : Icons.close),
-                        color: resSuccess ? Colors.green : (resStatus.toLowerCase() == 'skipped' ? Colors.grey : Colors.redAccent),
-                        size: 16,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              resName,
-                              style: TextStyle(
-                                color: AegisTheme.textPrimary,
-                                fontWeight: FontWeight.w500,
-                                decoration: resStatus.toLowerCase() == 'skipped' ? TextDecoration.lineThrough : null,
-                              ),
-                            ),
-                            if (resMsg.isNotEmpty) ...[
-                              const SizedBox(height: 4),
-                              Text(
-                                resMsg,
-                                style: const TextStyle(color: AegisTheme.textSecondary, fontSize: 12),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              }),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            style: TextButton.styleFrom(foregroundColor: AegisTheme.aegisBlue),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
   }
 
   Future<void> _handleOpenWorkspace(Workspace workspace) async {
@@ -344,6 +238,35 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.circle,
+                            size: 8,
+                            color: _backendConnected ? Colors.green : Colors.redAccent,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            _backendConnected ? 'Backend Ready' : 'Backend Offline',
+                            style: const TextStyle(color: AegisTheme.textSecondary, fontSize: 12),
+                          ),
+                          const Spacer(),
+                          IconButton(
+                            tooltip: 'Settings & Diagnostics',
+                            icon: const Icon(Icons.tune, size: 18, color: AegisTheme.textSecondary),
+                            onPressed: () async {
+                              await AegisWindowService.instance.openManagementRoute(
+                                context,
+                                const DiagnosticsScreen(),
+                              );
+                              if (mounted) _loadWorkspaces();
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
                     if (_isLoading)
                       const Expanded(child: Center(child: CircularProgressIndicator()))
                     else if (_hasError)
