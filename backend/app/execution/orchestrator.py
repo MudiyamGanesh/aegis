@@ -90,28 +90,44 @@ class ExecutionOrchestrator:
         plan = self._planner.plan(workspace)
         results: Dict[UUID, ResourceExecutionResult] = {}
         workspace_failed = False
-        
+        failed_resource_ids: set[UUID] = set()
+        prereqs_by_resource: Dict[UUID, set[UUID]] = {}
+        for dep in getattr(workspace, "dependencies", []):
+            prereqs_by_resource.setdefault(dep.dependent_id, set()).add(dep.prerequisite_id)
+
         await self._emit_event("WORKSPACE_STARTING", {"workspace_name": workspace.name})
 
         for step in plan.steps:
             resource = step.resource
+            failed_prereqs = prereqs_by_resource.get(resource.id, set()) & failed_resource_ids
 
-            if workspace_failed:
+            if failed_prereqs:
+                skip_msg = "Skipped due to failed prerequisite dependency."
                 results[resource.id] = ResourceExecutionResult(
                     resource_id=resource.id,
                     resource_name=resource.name,
                     status=ResourceExecutionStatus.SKIPPED,
                     required=resource.required,
-                    message="Skipped due to prior required resource failure.",
+                    message=skip_msg,
                     elapsed_seconds=0.0
                 )
+                await self._emit_event("RESOURCE_SKIPPED", {
+                    "resource_id": str(resource.id),
+                    "resource_name": resource.name,
+                    "reason": skip_msg
+                })
+                failed_resource_ids.add(resource.id)
+                if resource.required:
+                    workspace_failed = True
                 continue
 
             result = await self._orchestrate_resource(resource)
             results[resource.id] = result
 
-            if result.status == ResourceExecutionStatus.FAILED and resource.required:
-                workspace_failed = True
+            if result.status == ResourceExecutionStatus.FAILED:
+                failed_resource_ids.add(resource.id)
+                if resource.required:
+                    workspace_failed = True
 
         final_status = WorkspaceExecutionStatus.FAILED if workspace_failed else WorkspaceExecutionStatus.SUCCESS
         

@@ -224,6 +224,10 @@ class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen> {
               target.phase = _ResourcePhase.ready;
               target.message = 'Ready';
               break;
+            case 'RESOURCE_SKIPPED':
+              target.phase = _ResourcePhase.skipped;
+              target.message = reason.isNotEmpty ? reason : 'Skipped';
+              break;
             case 'RESOURCE_EXECUTION_BLOCKED':
             case 'RESOURCE_FAILED':
               target.phase = _ResourcePhase.failed;

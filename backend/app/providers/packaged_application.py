@@ -43,10 +43,23 @@ class PackagedApplicationProvider(BaseProvider):
             raise ValueError(f"'executable' must be a non-empty string for resource {resource.id}")
 
     async def detect(self, resource: Resource) -> str:
-        """Detects if the packaged application is running via window titles."""
-        # Use the configured display name (injected by IntentResolver) or fallback to resource name
+        """Detects if the packaged application is running via window titles or process."""
         app_name = resource.config.get("display_name", resource.name).lower()
-        
+        executable = resource.config.get("executable", "").lower()
+
+        if "windowsterminal" in executable or app_name == "terminal":
+            try:
+                proc = subprocess.run(
+                    ["tasklist", "/FI", "IMAGENAME eq WindowsTerminal.exe", "/NH"],
+                    capture_output=True,
+                    text=True,
+                    timeout=3,
+                )
+                if "windowsterminal.exe" in proc.stdout.lower():
+                    return CurrentState.RUNNING.value
+            except Exception:
+                pass
+
         titles = _get_window_titles()
         for title in titles:
             title_lower = title.lower()
@@ -54,7 +67,7 @@ class PackagedApplicationProvider(BaseProvider):
             # We use startswith to avoid false positives like "Aegis - Google Calendar - Google Chrome"
             if title_lower.startswith(app_name):
                 return CurrentState.RUNNING.value
-                
+
         return CurrentState.STOPPED.value
 
     async def reconcile(self, resource: Resource, current_state: str) -> bool:

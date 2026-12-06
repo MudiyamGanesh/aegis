@@ -236,24 +236,39 @@ async def test_timeout_termination(orchestrator, mock_registry):
 
 
 @pytest.mark.asyncio
-async def test_required_resource_failure_stopping_workspace(orchestrator, mock_registry):
+async def test_required_resource_failure_continues_independent_and_skips_dependents(orchestrator, mock_registry):
     r1 = create_resource(name="r1", required=True)
     r2 = create_resource(name="r2", required=True)
-    workspace = Workspace(id=uuid4(), name="test", resources=[r1, r2], dependencies=[])
-    
-    MockLifecycleProvider.execution_boom = True
-    
-    result = await orchestrator.orchestrate(workspace)
-    
+    r3 = create_resource(name="r3", required=True)
+    # r3 depends on r1; r2 is independent
+    dep = Dependency(prerequisite_id=r1.id, dependent_id=r3.id)
+    workspace = Workspace(id=uuid4(), name="test", resources=[r1, r2, r3], dependencies=[dep])
+
+    # r1 fails execution, r2 detects absent -> executes -> verifies ready
+    MockLifecycleProvider.detect_states = ["absent", "absent", "ready"]
+    call_count = 0
+    orig_execute = MockLifecycleProvider.execute
+
+    async def selective_execute(self, resource):
+        nonlocal call_count
+        call_count += 1
+        if resource.id == r1.id:
+            raise RuntimeError("Boom r1")
+        return await orig_execute(self, resource)
+
+    MockLifecycleProvider.execute = selective_execute
+    try:
+        result = await orchestrator.orchestrate(workspace)
+    finally:
+        MockLifecycleProvider.execute = orig_execute
+
     assert result.status == WorkspaceExecutionStatus.FAILED
-    
-    # Since r1 fails and is required, r2 must be skipped
-    r1_res = result.resource_results[r1.id]
-    r2_res = result.resource_results[r2.id]
-    
-    assert r1_res.status == ResourceExecutionStatus.FAILED
-    assert r2_res.status == ResourceExecutionStatus.SKIPPED
-    assert "Skipped due to prior required resource failure" in r2_res.message
+    assert result.resource_results[r1.id].status == ResourceExecutionStatus.FAILED
+    # Independent r2 still runs and succeeds
+    assert result.resource_results[r2.id].status == ResourceExecutionStatus.SUCCESS
+    # Dependent r3 is skipped because its prerequisite r1 failed
+    assert result.resource_results[r3.id].status == ResourceExecutionStatus.SKIPPED
+    assert "Skipped due to failed prerequisite dependency" in result.resource_results[r3.id].message
 
 
 @pytest.mark.asyncio
