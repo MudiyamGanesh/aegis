@@ -6,7 +6,7 @@ A lightweight workspace orchestration platform that initializes, reconciles, and
 
 ## Download (Windows)
 
-* **Windows Installer (`.exe`):** [Aegis-Setup-v1.0.0.exe](https://github.com/MudiyamGanesh/aegis/releases/download/v1.0.0/Aegis-Setup-v1.0.0.exe)
+* **Windows Installer (`.exe`):** [Aegis-Setup.exe](https://github.com/MudiyamGanesh/aegis/releases/download/v1.0.0/Aegis-Setup.exe)
 * **Portable Bundle (`.zip`):** [Aegis-Portable-v1.0.0-win64.zip](https://github.com/MudiyamGanesh/aegis/releases/download/v1.0.0/Aegis-Portable-v1.0.0-win64.zip)
 * **All Releases:** https://github.com/MudiyamGanesh/aegis/releases
 
