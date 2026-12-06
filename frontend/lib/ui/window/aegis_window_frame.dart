@@ -47,13 +47,18 @@ class _AegisWindowFrameState extends State<AegisWindowFrame> {
 
   @override
   Widget build(BuildContext context) {
+    final bool isExecution = _windowService.isExecutionMode;
+    final Color frameColor = isExecution
+        ? AegisTheme.background.withValues(alpha: 0.78)
+        : AegisTheme.background;
+
     return Material(
       color: Colors.transparent,
       child: Container(
         decoration: BoxDecoration(
-          color: AegisTheme.background,
+          color: frameColor,
           borderRadius: _isMaximized ? null : BorderRadius.circular(12),
-          border: _isMaximized ? null : Border.all(color: Colors.white10, width: 1),
+          border: _isMaximized ? null : Border.all(color: Colors.white24, width: 1),
         ),
         child: ClipRRect(
           borderRadius: _isMaximized ? BorderRadius.zero : BorderRadius.circular(11),

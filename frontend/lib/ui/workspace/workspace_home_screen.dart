@@ -81,7 +81,7 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
   }
 
   Future<void> _handleLaunch(Workspace workspace) async {
-    await AegisWindowService.instance.openManagementRoute(
+    await AegisWindowService.instance.openExecutionRoute(
       context,
       WorkspaceExecutionScreen(workspace: workspace),
     );

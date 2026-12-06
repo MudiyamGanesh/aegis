@@ -4,6 +4,7 @@ import 'package:window_manager/window_manager.dart';
 enum AegisWindowMode {
   launcher,
   management,
+  execution,
 }
 
 /// Central owner and coordinator of Aegis window state and mode transitions.
@@ -24,6 +25,7 @@ class AegisWindowService extends ChangeNotifier with WindowListener {
 
   static const Size launcherSize = Size(450, 360);
   static const Size launcherMinSize = Size(400, 320);
+  static const Size executionSize = Size(380, 340);
 
   AegisWindowMode _currentMode = AegisWindowMode.launcher;
   bool _isMaximized = false;
@@ -32,6 +34,7 @@ class AegisWindowService extends ChangeNotifier with WindowListener {
   AegisWindowMode get currentMode => _currentMode;
   bool get isLauncherMode => _currentMode == AegisWindowMode.launcher;
   bool get isManagementMode => _currentMode == AegisWindowMode.management;
+  bool get isExecutionMode => _currentMode == AegisWindowMode.execution;
   bool get isMaximized => _isMaximized;
   bool get isTransitioning => _isTransitioning;
 
@@ -71,6 +74,7 @@ class AegisWindowService extends ChangeNotifier with WindowListener {
     notifyListeners();
 
     try {
+      await windowManager.setOpacity(1.0);
       await windowManager.setAlwaysOnTop(false);
       await windowManager.setResizable(true);
       await windowManager.maximize();
@@ -92,7 +96,9 @@ class AegisWindowService extends ChangeNotifier with WindowListener {
 
     try {
       await windowManager.unmaximize();
+      await windowManager.setOpacity(1.0);
       await windowManager.setSize(launcherSize);
+      await windowManager.center();
       await windowManager.setResizable(false);
       await windowManager.setAlwaysOnTop(true);
       _isMaximized = false;
@@ -103,6 +109,50 @@ class AegisWindowService extends ChangeNotifier with WindowListener {
       _isTransitioning = false;
       notifyListeners();
     }
+  }
+
+  /// Transition OS window to compact, semi-transparent Execution Overlay Mode
+  /// so users can watch launched applications appear behind/around Aegis.
+  Future<void> toExecutionMode() async {
+    if (_isTransitioning) return;
+    _isTransitioning = true;
+    notifyListeners();
+
+    try {
+      await windowManager.unmaximize();
+      await windowManager.setResizable(true);
+      await windowManager.setSize(executionSize);
+      await windowManager.setAlignment(Alignment.bottomRight);
+      await windowManager.setAlwaysOnTop(true);
+      await windowManager.setOpacity(0.86);
+      _isMaximized = false;
+      _currentMode = AegisWindowMode.execution;
+    } catch (e) {
+      debugPrint('[AegisWindowService] toExecutionMode error: $e');
+    } finally {
+      _isTransitioning = false;
+      notifyListeners();
+    }
+  }
+
+  /// Centrally coordinates navigating from Launcher to the compact Execution Overlay.
+  Future<T?> openExecutionRoute<T>(BuildContext context, Widget screen) async {
+    if (_isTransitioning) return null;
+
+    await toExecutionMode();
+
+    if (!context.mounted) return null;
+
+    return await Navigator.of(context).push<T>(
+      PageRouteBuilder<T>(
+        pageBuilder: (context, animation, secondaryAnimation) => screen,
+        transitionsBuilder: (context, animation, secondaryAnimation, child) {
+          return FadeTransition(opacity: animation, child: child);
+        },
+        transitionDuration: const Duration(milliseconds: 140),
+        reverseTransitionDuration: const Duration(milliseconds: 120),
+      ),
+    );
   }
 
   /// Centrally coordinates navigating from Launcher to a Management route.

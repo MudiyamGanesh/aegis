@@ -57,6 +57,7 @@ class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen> {
   bool _isRunning = true;
   bool _isComplete = false;
   bool _isSuccess = false;
+  bool _showEventLogs = false;
   String _overallStatus = 'Initializing execution...';
   String? _errorMessage;
 
@@ -272,39 +273,44 @@ class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen> {
         backgroundColor: Colors.transparent,
         body: SafeArea(
           child: Padding(
-            padding: const EdgeInsets.all(24.0),
+            padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
                   children: [
                     IconButton(
-                      icon: const Icon(Icons.arrow_back, color: AegisTheme.textSecondary),
+                      icon: const Icon(Icons.arrow_back, size: 18, color: AegisTheme.textSecondary),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
                       onPressed: _isRunning
                           ? null
                           : () => AegisWindowService.instance.popToLauncher(context),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
                             widget.workspace.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: GoogleFonts.lexend(
                               color: AegisTheme.textPrimary,
-                              fontSize: 20,
+                              fontSize: 15,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
-                          const SizedBox(height: 2),
                           Text(
                             _overallStatus,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: _isComplete
-                                  ? (_isSuccess ? Colors.green : Colors.redAccent)
+                                  ? (_isSuccess ? Colors.greenAccent : Colors.redAccent)
                                   : AegisTheme.aegisBlue,
-                              fontSize: 13,
+                              fontSize: 12,
                               fontWeight: FontWeight.w500,
                             ),
                           ),
@@ -312,67 +318,82 @@ class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen> {
                       ),
                     ),
                     if (_isComplete)
-                      ElevatedButton.icon(
+                      IconButton(
+                        tooltip: 'Launch Again',
+                        icon: const Icon(Icons.refresh, size: 18, color: AegisTheme.aegisBlue),
                         onPressed: _initAndStart,
-                        icon: const Icon(Icons.refresh, size: 16),
-                        label: const Text('Launch Again'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AegisTheme.aegisBlue,
-                          foregroundColor: Colors.white,
-                        ),
                       ),
+                    IconButton(
+                      tooltip: _showEventLogs ? 'Hide Events' : 'Show Events',
+                      icon: Icon(
+                        _showEventLogs ? Icons.terminal : Icons.terminal_outlined,
+                        size: 18,
+                        color: _showEventLogs ? AegisTheme.aegisBlue : AegisTheme.textSecondary,
+                      ),
+                      onPressed: () => setState(() => _showEventLogs = !_showEventLogs),
+                    ),
                   ],
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 10),
                 if (_errorMessage != null)
                   Container(
-                    padding: const EdgeInsets.all(12),
-                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(8),
+                    margin: const EdgeInsets.only(bottom: 8),
                     decoration: BoxDecoration(
-                      color: Colors.redAccent.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(8),
+                      color: Colors.redAccent.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(6),
                       border: Border.all(color: Colors.redAccent.withValues(alpha: 0.4)),
                     ),
                     child: Text(
                       _errorMessage!,
-                      style: const TextStyle(color: Colors.redAccent, fontSize: 13),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.redAccent, fontSize: 11),
                     ),
                   ),
                 Expanded(
                   flex: 3,
                   child: Container(
                     decoration: BoxDecoration(
-                      color: AegisTheme.surface,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: Colors.white10),
+                      color: AegisTheme.surface.withValues(alpha: 0.72),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.white12),
                     ),
                     child: _resources.isEmpty
                         ? const Center(
                             child: Text(
                               'No resources in this workspace.',
-                              style: TextStyle(color: AegisTheme.textSecondary),
+                              style: TextStyle(color: AegisTheme.textSecondary, fontSize: 12),
                             ),
                           )
                         : ListView.separated(
-                            padding: const EdgeInsets.all(12),
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                             itemCount: _resources.length,
                             separatorBuilder: (_, _) => const Divider(color: Colors.white10, height: 1),
                             itemBuilder: (context, index) {
                               final item = _resources[index];
                               return ListTile(
+                                dense: true,
+                                visualDensity: VisualDensity.compact,
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 0),
                                 leading: _buildStatusIcon(item.phase),
                                 title: Text(
                                   item.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
                                     color: AegisTheme.textPrimary,
+                                    fontSize: 13,
                                     fontWeight: FontWeight.w500,
                                   ),
                                 ),
                                 subtitle: Text(
                                   item.message,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
                                     color: AegisTheme.textSecondary,
-                                    fontSize: 12,
+                                    fontSize: 11,
                                   ),
                                 ),
                               );
@@ -380,42 +401,35 @@ class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen> {
                           ),
                   ),
                 ),
-                const SizedBox(height: 16),
-                Text(
-                  'Live Execution Events',
-                  style: GoogleFonts.lexend(
-                    color: AegisTheme.textSecondary,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Expanded(
-                  flex: 2,
-                  child: Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Colors.black26,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: Colors.white10),
-                    ),
-                    child: _eventLogs.isEmpty
-                        ? const Text(
-                            'Waiting for backend events...',
-                            style: TextStyle(color: AegisTheme.textSecondary, fontSize: 12),
-                          )
-                        : ListView.builder(
-                            itemCount: _eventLogs.length,
-                            itemBuilder: (context, idx) => Text(
-                              _eventLogs[idx],
-                              style: GoogleFonts.jetBrainsMono(
-                                color: AegisTheme.textSecondary,
-                                fontSize: 11,
+                if (_showEventLogs) ...[
+                  const SizedBox(height: 8),
+                  Expanded(
+                    flex: 2,
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: Colors.black38,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: Colors.white10),
+                      ),
+                      child: _eventLogs.isEmpty
+                          ? const Text(
+                              'Waiting for backend events...',
+                              style: TextStyle(color: AegisTheme.textSecondary, fontSize: 11),
+                            )
+                          : ListView.builder(
+                              itemCount: _eventLogs.length,
+                              itemBuilder: (context, idx) => Text(
+                                _eventLogs[idx],
+                                style: GoogleFonts.jetBrainsMono(
+                                  color: AegisTheme.textSecondary,
+                                  fontSize: 10,
+                                ),
                               ),
                             ),
-                          ),
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),
