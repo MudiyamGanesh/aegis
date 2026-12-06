@@ -55,7 +55,9 @@ class WorkspaceRepository {
 
   Future<List<Workspace>> getWorkspaces() async {
     try {
-      final response = await http.get(Uri.parse('$_baseUrl/workspaces'));
+      final response = await http
+          .get(Uri.parse('$_baseUrl/workspaces'))
+          .timeout(const Duration(seconds: 10));
       
       if (response.statusCode == 200) {
         final List<dynamic> data = json.decode(response.body);
@@ -73,7 +75,9 @@ class WorkspaceRepository {
 
   Future<Workspace> getWorkspace(String id) async {
     try {
-      final response = await http.get(Uri.parse('$_baseUrl/workspaces/$id'));
+      final response = await http
+          .get(Uri.parse('$_baseUrl/workspaces/$id'))
+          .timeout(const Duration(seconds: 10));
       
       if (response.statusCode == 200) {
         final Map<String, dynamic> data = json.decode(response.body);
@@ -91,14 +95,16 @@ class WorkspaceRepository {
 
   Future<Workspace> createWorkspace(String name, String description) async {
     try {
-      final response = await http.post(
-        Uri.parse('$_baseUrl/workspaces'),
-        headers: {'Content-Type': 'application/json'},
-        body: json.encode({
-          'name': name,
-          'description': description,
-        }),
-      );
+      final response = await http
+          .post(
+            Uri.parse('$_baseUrl/workspaces'),
+            headers: {'Content-Type': 'application/json'},
+            body: json.encode({
+              'name': name,
+              'description': description,
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
       
       if (response.statusCode == 200) {
         final Map<String, dynamic> data = json.decode(response.body);
@@ -132,11 +138,13 @@ class WorkspaceRepository {
         }).toList();
       }
 
-      final response = await http.put(
-        Uri.parse('$_baseUrl/workspaces/$id'),
-        headers: {'Content-Type': 'application/json'},
-        body: json.encode(body),
-      );
+      final response = await http
+          .put(
+            Uri.parse('$_baseUrl/workspaces/$id'),
+            headers: {'Content-Type': 'application/json'},
+            body: json.encode(body),
+          )
+          .timeout(const Duration(seconds: 10));
       
       if (response.statusCode == 200) {
         final Map<String, dynamic> data = json.decode(response.body);
@@ -154,9 +162,9 @@ class WorkspaceRepository {
 
   Future<void> deleteWorkspace(String id) async {
     try {
-      final response = await http.delete(
-        Uri.parse('$_baseUrl/workspaces/$id'),
-      );
+      final response = await http
+          .delete(Uri.parse('$_baseUrl/workspaces/$id'))
+          .timeout(const Duration(seconds: 10));
       
       if (response.statusCode != 200 && response.statusCode != 204) {
         throw Exception(_extractErrorMessage(response, 'Failed to delete workspace'));
@@ -227,9 +235,11 @@ class WorkspaceRepository {
 
   Future<Map<String, dynamic>> executeWorkspace(String workspaceId) async {
     try {
-      final response = await http.post(
-        Uri.parse('$_baseUrl/workspaces/$workspaceId/execute'),
-      );
+      final response = await http
+          .post(
+            Uri.parse('$_baseUrl/workspaces/$workspaceId/execute'),
+          )
+          .timeout(const Duration(seconds: 90));
       if (response.statusCode == 200) {
         return json.decode(response.body);
       } else {

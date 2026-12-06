@@ -747,7 +747,7 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
   Future<void> _handleSave() async {
     final ws = await _saveWorkspace();
     if (ws != null && mounted) {
-      Navigator.of(context).pop(ws);
+      await AegisWindowService.instance.popToLauncher(context, ws);
     }
   }
 
@@ -852,6 +852,11 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
         Navigator.of(context).pop();
         setState(() {
           _errorText = 'Failed to launch: $e';
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
           _isLaunching = false;
         });
       }
