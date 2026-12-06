@@ -21,6 +21,8 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 PrivilegesRequired=lowest
+SetupIconFile=..\frontend\windows\runner\resources\app_icon.ico
+UninstallDisplayIcon={app}\frontend.exe
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

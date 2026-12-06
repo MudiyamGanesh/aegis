@@ -7,7 +7,6 @@ import 'repository/workspace_repository.dart';
 import 'workspace_details_screen.dart';
 import 'workspace_editor_screen.dart';
 import 'workspace_execution_screen.dart';
-import 'diagnostics_screen.dart';
 import '../window/aegis_window_frame.dart';
 import '../window/aegis_window_service.dart';
 
@@ -23,7 +22,7 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
   List<Workspace> _workspaces = [];
   bool _isLoading = true;
   bool _hasError = false;
-  bool _backendConnected = false;
+  String _loadingLabel = 'Starting Aegis...';
 
   @override
   void initState() {
@@ -35,26 +34,46 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
     setState(() {
       _isLoading = true;
       _hasError = false;
+      _loadingLabel = 'Connecting to Aegis engine...';
     });
-    
-    try {
-      final workspaces = await _repository.getWorkspaces();
-      bool healthy = true;
+
+    // Wait for bundled backend to finish booting on cold start (up to ~12s)
+    bool backendUp = false;
+    for (int attempt = 0; attempt < 24; attempt++) {
       try {
         await _repository.getHealth();
+        backendUp = true;
+        break;
       } catch (_) {
-        healthy = false;
+        if (!mounted) return;
+        await Future.delayed(const Duration(milliseconds: 500));
       }
-      setState(() {
-        _workspaces = workspaces;
-        _backendConnected = healthy;
-        _isLoading = false;
-      });
-    } catch (e) {
+    }
+
+    if (!backendUp) {
+      if (!mounted) return;
       setState(() {
         _isLoading = false;
         _hasError = true;
-        _backendConnected = false;
+      });
+      return;
+    }
+
+    try {
+      if (mounted) {
+        setState(() => _loadingLabel = 'Loading workspaces...');
+      }
+      final workspaces = await _repository.getWorkspaces();
+      if (!mounted) return;
+      setState(() {
+        _workspaces = workspaces;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _hasError = true;
       });
       _showSnackbar('Failed to load workspaces');
     }
@@ -238,37 +257,28 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.circle,
-                            size: 8,
-                            color: _backendConnected ? Colors.green : Colors.redAccent,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            _backendConnected ? 'Backend Ready' : 'Backend Offline',
-                            style: const TextStyle(color: AegisTheme.textSecondary, fontSize: 12),
-                          ),
-                          const Spacer(),
-                          IconButton(
-                            tooltip: 'Settings & Diagnostics',
-                            icon: const Icon(Icons.tune, size: 18, color: AegisTheme.textSecondary),
-                            onPressed: () async {
-                              await AegisWindowService.instance.openManagementRoute(
-                                context,
-                                const DiagnosticsScreen(),
-                              );
-                              if (mounted) _loadWorkspaces();
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
                     if (_isLoading)
-                      const Expanded(child: Center(child: CircularProgressIndicator()))
+                      Expanded(
+                        child: Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const CircularProgressIndicator(
+                                strokeWidth: 2.5,
+                                valueColor: AlwaysStoppedAnimation<Color>(AegisTheme.aegisBlue),
+                              ),
+                              const SizedBox(height: 14),
+                              Text(
+                                _loadingLabel,
+                                style: const TextStyle(
+                                  color: AegisTheme.textSecondary,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
                     else if (_hasError)
                       Expanded(child: _buildErrorState())
                     else if (_workspaces.isEmpty)
