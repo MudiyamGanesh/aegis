@@ -110,31 +110,6 @@ class BrowserProvider(BaseProvider):
                 if title_lower.startswith("aegis") or "aegis workspace" in title_lower:
                     continue
 
-                has_domain = bool(domain_main and domain_main in title_lower)
-
-                path_match = False
-                if last_path:
-                    start_idx = 0
-                    while True:
-                        idx = title_lower.find(last_path, start_idx)
-                        if idx == -1:
-                            break
-                        after_idx = idx + len(last_path)
-                        while after_idx < len(title_lower) and title_lower[after_idx].isspace():
-                            after_idx += 1
-                        if after_idx < len(title_lower) and title_lower[after_idx] in ('/', '\\'):
-                            start_idx = idx + len(last_path)
-                        else:
-                            path_match = True
-                            break
-
-                if last_path:
-                    if not path_match:
-                        continue
-                else:
-                    if not has_domain:
-                        continue
-
                 is_correct_browser = False
                 if browser == "default":
                     is_correct_browser = any(
@@ -149,8 +124,53 @@ class BrowserProvider(BaseProvider):
                 elif "brave" in browser and "brave" in title_lower:
                     is_correct_browser = True
 
-                if is_correct_browser:
-                    return CurrentState.RUNNING.value
+                if not is_correct_browser:
+                    continue
+
+                # Strip trailing browser suffix before checking domain so "GitHub - Google Chrome"
+                # does not falsely match domain_main="google".
+                page_title_lower = title_lower
+                for suffix in (
+                    " - google chrome",
+                    " - microsoft edge",
+                    " - brave",
+                    " — mozilla firefox",
+                    " - mozilla firefox",
+                ):
+                    if page_title_lower.endswith(suffix):
+                        page_title_lower = page_title_lower[: -len(suffix)]
+                        break
+
+                has_domain = bool(domain_main and domain_main in page_title_lower)
+
+                path_match = False
+                path_collision = False
+                if last_path:
+                    start_idx = 0
+                    while True:
+                        idx = page_title_lower.find(last_path, start_idx)
+                        if idx == -1:
+                            break
+                        after_idx = idx + len(last_path)
+                        while after_idx < len(page_title_lower) and page_title_lower[after_idx].isspace():
+                            after_idx += 1
+                        if after_idx < len(page_title_lower) and page_title_lower[after_idx] in ('/', '\\'):
+                            path_collision = True
+                            start_idx = idx + len(last_path)
+                        else:
+                            path_match = True
+                            break
+
+                if last_path:
+                    if path_collision and not path_match:
+                        continue
+                    if not (path_match or has_domain):
+                        continue
+                else:
+                    if not has_domain:
+                        continue
+
+                return CurrentState.RUNNING.value
 
         except Exception as e:
             logger.warning("Exception during browser detection: %s", e)

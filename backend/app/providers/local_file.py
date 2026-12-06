@@ -5,6 +5,9 @@ from app.domain.state import DesiredState, CurrentState
 from app.providers.base import BaseProvider
 
 
+_OPENED_PATHS: set[str] = set()
+
+
 class LocalFileProvider(BaseProvider):
     """
     Provider for opening a local file or folder using the default system handler.
@@ -27,6 +30,9 @@ class LocalFileProvider(BaseProvider):
             return CurrentState.ABSENT.value
             
         target_norm = self._normalize_path(path)
+        if target_norm in _OPENED_PATHS:
+            return CurrentState.READY.value
+
         basename = os.path.basename(path).lower()
         basename_no_ext = os.path.splitext(basename)[0].lower()
         print(f"[DEBUG File Verifier] target_norm={target_norm}, basename={basename}, basename_no_ext={basename_no_ext}")
@@ -75,9 +81,9 @@ class LocalFileProvider(BaseProvider):
         return CurrentState.STOPPED.value
 
     async def reconcile(self, resource: Resource, current_state: str) -> bool:
-        # Only execute if we want it READY. We don't try to stop it.
+        # Only execute if we want it READY and it isn't already READY.
         if resource.desired_state == DesiredState.READY:
-            return True
+            return current_state != CurrentState.READY.value
         return False
 
     async def execute(self, resource: Resource) -> None:
@@ -87,6 +93,7 @@ class LocalFileProvider(BaseProvider):
                 os.startfile(path)
             else:
                 subprocess.Popen(["xdg-open", path])
+            _OPENED_PATHS.add(self._normalize_path(path))
         except Exception as e:
             raise RuntimeError(f"Failed to open path {path}: {e}")
 

@@ -49,29 +49,34 @@ class CommandProvider(BaseProvider):
         command = resource.config["command"]
         cwd = resource.config.get("cwd")
 
-        # Parse command if it's a single string
+        # Parse command if it's a single string (preserve Windows backslashes)
         import shlex
+        import shutil
         if isinstance(command, str):
-             args = shlex.split(command)
+            args = shlex.split(command, posix=(os.name != 'nt'))
         else:
-             args = command
+            args = list(command)
 
         if not args:
-             return
+            return
 
         creationflags = 0
         if os.name == 'nt':
             creationflags = subprocess.CREATE_NEW_CONSOLE
+            resolved = shutil.which(args[0])
+            if resolved and resolved.lower().endswith(('.cmd', '.bat')):
+                args = ['cmd.exe', '/c', resolved, *args[1:]]
+            elif not resolved and not os.path.exists(args[0]):
+                # Fallback for Windows shell builtins (e.g. dir, echo)
+                args = ['cmd.exe', '/c', *args]
 
         try:
-            # We don't use shell=True for security reasons.
-            process = subprocess.Popen(
+            subprocess.Popen(
                 args,
                 cwd=cwd if cwd else None,
                 creationflags=creationflags
             )
             _EXECUTED_COMMANDS.add(str(resource.id))
-            # We are not waiting for completion here (fire and forget), similar to generic_application
         except Exception as e:
             raise RuntimeError(f"Failed to execute command '{args[0]}': {e}")
 
