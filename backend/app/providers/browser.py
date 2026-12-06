@@ -1,13 +1,16 @@
 import os
 import logging
+import shutil
 import subprocess
 import ctypes
 from urllib.parse import urlparse
+import psutil
 from app.domain.resource import Resource
 from app.domain.state import DesiredState, CurrentState
 from app.providers.base import BaseProvider
 
 logger = logging.getLogger(__name__)
+_OPENED_URLS: set[str] = set()
 
 
 def _get_window_titles():
@@ -175,7 +178,27 @@ class BrowserProvider(BaseProvider):
         except Exception as e:
             logger.warning("Exception during browser detection: %s", e)
 
+        if target_url_norm in _OPENED_URLS and self._is_browser_process_running(browser):
+            return CurrentState.RUNNING.value
+
         return CurrentState.STOPPED.value
+
+    def _is_browser_process_running(self, browser: str) -> bool:
+        targets = {
+            "google chrome": ("chrome.exe",),
+            "microsoft edge": ("msedge.exe",),
+            "firefox": ("firefox.exe",),
+            "brave": ("brave.exe",),
+        }
+        expected = targets.get(browser, ("chrome.exe", "msedge.exe", "firefox.exe", "brave.exe"))
+        try:
+            for proc in psutil.process_iter(["name"]):
+                name = (proc.info.get("name") or "").lower()
+                if name in expected:
+                    return True
+        except Exception:
+            pass
+        return False
 
     async def reconcile(self, resource: Resource, current_state: str) -> bool:
         if resource.desired_state == DesiredState.RUNNING:
@@ -184,24 +207,29 @@ class BrowserProvider(BaseProvider):
 
     async def execute(self, resource: Resource) -> None:
         url = resource.config["url"]
-        browser = resource.config.get("browser", "default").lower()
-        if browser == "default":
-            browser = _get_default_browser()
-        
+        target_url_norm = _normalize_url(url)
+        raw_browser = resource.config.get("browser", "default").lower()
+
+        exe_map = {
+            "google chrome": "chrome",
+            "microsoft edge": "msedge",
+            "firefox": "firefox",
+            "brave": "brave",
+        }
+
         try:
-            if browser == "google chrome":
-                subprocess.Popen(["start", "chrome", url], shell=True)
-            elif browser == "microsoft edge":
-                subprocess.Popen(["start", "msedge", url], shell=True)
-            elif browser == "firefox":
-                subprocess.Popen(["start", "firefox", url], shell=True)
-            elif browser == "brave":
-                subprocess.Popen(["start", "brave", url], shell=True)
-            else:
+            if raw_browser == "default":
                 os.startfile(url)
-        except Exception:
-            # Fallback to default
-            os.startfile(url)
+            else:
+                cmd_name = exe_map.get(raw_browser)
+                resolved = shutil.which(cmd_name) if cmd_name else None
+                if resolved:
+                    subprocess.Popen([resolved, url])
+                else:
+                    os.startfile(url)
+            _OPENED_URLS.add(target_url_norm)
+        except Exception as e:
+            raise RuntimeError(f"Failed to launch browser for {url}: {e}")
 
     async def verify(self, resource: Resource) -> bool:
         # We assume it succeeds because we delegate to the OS

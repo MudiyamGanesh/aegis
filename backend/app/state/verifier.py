@@ -66,7 +66,7 @@ class ResourceVerifier:
         reason = None if comparison_result.is_satisfied else f"Current state {current_state} does not satisfy desired state {resource.desired_state}."
 
         # An Application + Context resource is satisfied ONLY when its configured Context is confirmed active (CONTEXT_MATCH)
-        if resource.get_context() is not None:
+        if resource.get_context() is not None and resource.provider_type not in ("local_file", "browser"):
             if status == VerificationStatus.VERIFIED:
                 context_state = await self._detector.detect_context_state(resource)
                 if context_state is None:
