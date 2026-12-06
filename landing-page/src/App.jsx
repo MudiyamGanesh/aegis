@@ -22,8 +22,6 @@ import {
 
 const DOWNLOAD_EXE_URL =
   'https://github.com/MudiyamGanesh/aegis/releases/download/v1.0.0/Aegis-Setup.exe';
-const DOWNLOAD_ZIP_URL =
-  'https://github.com/MudiyamGanesh/aegis/releases/download/v1.0.0/Aegis-Portable-v1.0.0-win64.zip';
 const GITHUB_REPO_URL = 'https://github.com/MudiyamGanesh/aegis';
 const GITHUB_RELEASE_URL = 'https://github.com/MudiyamGanesh/aegis/releases/tag/v1.0.0';
 
@@ -358,7 +356,7 @@ export default function App() {
 
               <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2 font-mono text-xs text-white/50 tabular-nums">
                 <span>Installer: 52.6 MB</span>
-                <span>Portable ZIP: 54.3 MB</span>
+                <span>Windows 10 / 11 x64</span>
                 <span>No Python setup required</span>
               </div>
             </div>
@@ -616,17 +614,6 @@ export default function App() {
                       Aegis-Setup.exe (Installer)
                     </span>
                     <span className="font-mono text-xs text-white/80 tabular-nums">52.6 MB</span>
-                  </a>
-
-                  <a
-                    href={DOWNLOAD_ZIP_URL}
-                    className="flex items-center justify-between rounded-[6px] border border-white/[0.12] bg-white/[0.03] px-5 py-3.5 text-sm font-medium text-white/90 transition-colors hover:border-white/25 hover:bg-white/[0.06]"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <FolderOpen className="h-4 w-4 text-white/70" />
-                      Aegis-Portable-v1.0.0-win64.zip
-                    </span>
-                    <span className="font-mono text-xs text-white/60 tabular-nums">54.3 MB</span>
                   </a>
 
                   <a
