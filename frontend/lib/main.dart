@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'core/theme.dart';
+import 'ui/window/aegis_window_service.dart';
 import 'ui/workspace/workspace_home_screen.dart';
 
 Process? _embeddedBackendProcess;
@@ -37,12 +38,30 @@ Future<void> _ensureBundledBackendRunning() async {
   }
 }
 
+Future<void> _stopBundledBackend() async {
+  final proc = _embeddedBackendProcess;
+  if (proc == null) return;
+  _embeddedBackendProcess = null;
+  try {
+    if (Platform.isWindows) {
+      // Kill the full PyInstaller process tree so child Uvicorn also exits
+      await Process.run('taskkill', ['/F', '/T', '/PID', '${proc.pid}']);
+    } else {
+      proc.kill();
+    }
+  } catch (e) {
+    debugPrint('[Aegis] Failed to stop bundled backend: $e');
+  }
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await _ensureBundledBackendRunning();
-  
+
   // Initialize window manager
   await windowManager.ensureInitialized();
+  await windowManager.setPreventClose(true);
+  AegisWindowService.instance.onBeforeClose = _stopBundledBackend;
   
   WindowOptions windowOptions = const WindowOptions(
     size: Size(450, 360),
