@@ -268,7 +268,7 @@ class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen> {
   @override
   Widget build(BuildContext context) {
     return AegisWindowFrame(
-      title: 'Launching ${widget.workspace.name}',
+      title: 'Execution',
       child: Scaffold(
         backgroundColor: Colors.transparent,
         body: SafeArea(
@@ -320,11 +320,15 @@ class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen> {
                     if (_isComplete)
                       IconButton(
                         tooltip: 'Launch Again',
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                         icon: const Icon(Icons.refresh, size: 18, color: AegisTheme.aegisBlue),
                         onPressed: _initAndStart,
                       ),
                     IconButton(
                       tooltip: _showEventLogs ? 'Hide Events' : 'Show Events',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                       icon: Icon(
                         _showEventLogs ? Icons.terminal : Icons.terminal_outlined,
                         size: 18,

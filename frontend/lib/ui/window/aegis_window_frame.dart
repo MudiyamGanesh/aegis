@@ -103,12 +103,16 @@ class _AegisWindowFrameState extends State<AegisWindowFrame> {
                       ),
                     ),
                     if (!isLauncher && widget.title != null) ...[
-                      const SizedBox(width: 16),
-                      Text(
-                        widget.title!,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: AegisTheme.textSecondary,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          widget.title!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: AegisTheme.textSecondary,
+                          ),
                         ),
                       ),
                     ],
