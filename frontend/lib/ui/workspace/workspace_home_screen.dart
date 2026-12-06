@@ -34,35 +34,10 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
     setState(() {
       _isLoading = true;
       _hasError = false;
-      _loadingLabel = 'Connecting to Aegis engine...';
+      _loadingLabel = 'Loading workspaces...';
     });
 
-    // Wait for bundled backend to finish booting on cold start (up to ~12s)
-    bool backendUp = false;
-    for (int attempt = 0; attempt < 24; attempt++) {
-      try {
-        await _repository.getHealth();
-        backendUp = true;
-        break;
-      } catch (_) {
-        if (!mounted) return;
-        await Future.delayed(const Duration(milliseconds: 500));
-      }
-    }
-
-    if (!backendUp) {
-      if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-        _hasError = true;
-      });
-      return;
-    }
-
     try {
-      if (mounted) {
-        setState(() => _loadingLabel = 'Loading workspaces...');
-      }
       final workspaces = await _repository.getWorkspaces();
       if (!mounted) return;
       setState(() {

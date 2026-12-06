@@ -30,7 +30,6 @@ class AegisWindowService extends ChangeNotifier with WindowListener {
   AegisWindowMode _currentMode = AegisWindowMode.launcher;
   bool _isMaximized = false;
   bool _isTransitioning = false;
-  Future<void> Function()? onBeforeClose;
 
   AegisWindowMode get currentMode => _currentMode;
   bool get isLauncherMode => _currentMode == AegisWindowMode.launcher;
@@ -66,19 +65,6 @@ class AegisWindowService extends ChangeNotifier with WindowListener {
     _isMaximized = false;
     _currentMode = AegisWindowMode.launcher;
     notifyListeners();
-  }
-
-  @override
-  void onWindowClose() async {
-    try {
-      if (onBeforeClose != null) {
-        await onBeforeClose!();
-      }
-    } catch (e) {
-      debugPrint('[AegisWindowService] onBeforeClose error: $e');
-    } finally {
-      await windowManager.destroy();
-    }
   }
 
   /// Transition OS window to Management Mode (maximized, resizable, not always-on-top).

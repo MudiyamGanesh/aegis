@@ -1,8 +1,6 @@
 import 'dart:async';
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../../core/theme.dart';
 import '../window/aegis_window_frame.dart';
@@ -52,8 +50,6 @@ class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen> {
   final List<_ResourceLiveState> _resources = [];
   final List<String> _eventLogs = [];
 
-  WebSocketChannel? _channel;
-  StreamSubscription? _wsSubscription;
   bool _isRunning = true;
   bool _isComplete = false;
   bool _isSuccess = false;
@@ -65,13 +61,6 @@ class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen> {
   void initState() {
     super.initState();
     _initAndStart();
-  }
-
-  @override
-  void dispose() {
-    _wsSubscription?.cancel();
-    _channel?.sink.close();
-    super.dispose();
   }
 
   Future<void> _initAndStart() async {
@@ -93,17 +82,15 @@ class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen> {
         for (final res in fullWorkspace.resources) {
           _resources.add(_ResourceLiveState(id: res.id, name: res.name));
         }
-        _overallStatus = 'Connecting to event stream...';
+        _overallStatus = 'Workspace starting...';
       });
 
-      _connectWebSocket(fullWorkspace.id);
-      // Small delay so WebSocket subscription is active before POST /execute starts
-      await Future.delayed(const Duration(milliseconds: 200));
-
-      if (!mounted) return;
-      setState(() => _overallStatus = 'Workspace starting...');
-
-      final result = await _repository.executeWorkspace(fullWorkspace.id);
+      final result = await _repository.executeWorkspace(
+        fullWorkspace.id,
+        onEvent: (event) {
+          if (mounted) _handleEvent(event);
+        },
+      );
       if (!mounted) return;
 
       final status = (result['status'] ?? 'failed').toString().toLowerCase();
@@ -153,27 +140,7 @@ class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen> {
         _errorMessage = e.toString();
         _overallStatus = 'Execution failed';
       });
-    } finally {
-      _wsSubscription?.cancel();
-      _channel?.sink.close();
     }
-  }
-
-  void _connectWebSocket(String workspaceId) {
-    try {
-      final wsUrl = _repository.webSocketEventsUrl(workspaceId);
-      _channel = WebSocketChannel.connect(Uri.parse(wsUrl));
-      _wsSubscription = _channel!.stream.listen(
-        (raw) {
-          if (!mounted) return;
-          try {
-            final Map<String, dynamic> event = json.decode(raw.toString());
-            _handleEvent(event);
-          } catch (_) {}
-        },
-        onError: (_) {},
-      );
-    } catch (_) {}
   }
 
   void _handleEvent(Map<String, dynamic> event) {

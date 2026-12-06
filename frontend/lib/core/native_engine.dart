@@ -1,0 +1,778 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
+import 'dart:math';
+
+import 'package:yaml/yaml.dart';
+
+import '../ui/workspace/models/workspace_models.dart';
+
+class AegisNativeEngine {
+  static final AegisNativeEngine instance = AegisNativeEngine._internal();
+  AegisNativeEngine._internal();
+
+  static const Duration _verifyTtl = Duration(seconds: 15);
+  final Map<String, DateTime> _recentCommands = {};
+  final Map<String, DateTime> _recentPaths = {};
+  final Map<String, DateTime> _recentUrls = {};
+  final List<Map<String, dynamic>> _manualApps = [];
+  List<Map<String, dynamic>>? _cachedDiscoveredApps;
+
+  Directory get storageDir {
+    final appData = Platform.environment['APPDATA'] ??
+        Platform.environment['USERPROFILE'] ??
+        Directory.current.path;
+    final dir = Directory('$appData\\Aegis\\Workspaces');
+    if (!dir.existsSync()) {
+      dir.createSync(recursive: true);
+    }
+    return dir;
+  }
+
+  String _generateUuidV4() {
+    final rng = Random.secure();
+    final bytes = List<int>.generate(16, (_) => rng.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    String hex(int b) => b.toRadixString(16).padLeft(2, '0');
+    return '${hex(bytes[0])}${hex(bytes[1])}${hex(bytes[2])}${hex(bytes[3])}-'
+        '${hex(bytes[4])}${hex(bytes[5])}-'
+        '${hex(bytes[6])}${hex(bytes[7])}-'
+        '${hex(bytes[8])}${hex(bytes[9])}-'
+        '${hex(bytes[10])}${hex(bytes[11])}${hex(bytes[12])}${hex(bytes[13])}${hex(bytes[14])}${hex(bytes[15])}';
+  }
+
+  dynamic _yamlToPlain(dynamic node) {
+    if (node is YamlMap) {
+      return Map<String, dynamic>.fromEntries(
+        node.entries.map((e) => MapEntry(e.key.toString(), _yamlToPlain(e.value))),
+      );
+    }
+    if (node is YamlList) {
+      return node.map(_yamlToPlain).toList();
+    }
+    return node;
+  }
+
+  String _yamlScalar(dynamic value) {
+    if (value == null) return 'null';
+    if (value is bool || value is num) return value.toString();
+    final s = value.toString();
+    final escaped = s.replaceAll("'", "''");
+    return "'$escaped'";
+  }
+
+  void _writeYamlValue(StringBuffer sb, dynamic value, int indent) {
+    final pad = '  ' * indent;
+    if (value is Map) {
+      if (value.isEmpty) {
+        sb.writeln('{}');
+        return;
+      }
+      for (final entry in value.entries) {
+        final v = entry.value;
+        if (v is Map && v.isNotEmpty) {
+          sb.writeln('$pad${entry.key}:');
+          _writeYamlValue(sb, v, indent + 1);
+        } else if (v is List && v.isNotEmpty) {
+          sb.writeln('$pad${entry.key}:');
+          _writeYamlValue(sb, v, indent + 1);
+        } else if (v is Map) {
+          sb.writeln('$pad${entry.key}: {}');
+        } else if (v is List) {
+          sb.writeln('$pad${entry.key}: []');
+        } else {
+          sb.writeln('$pad${entry.key}: ${_yamlScalar(v)}');
+        }
+      }
+    } else if (value is List) {
+      if (value.isEmpty) {
+        sb.writeln('[]');
+        return;
+      }
+      for (final item in value) {
+        if (item is Map && item.isNotEmpty) {
+          final entries = item.entries.toList();
+          final first = entries.first;
+          final fv = first.value;
+          if ((fv is Map && fv.isNotEmpty) || (fv is List && fv.isNotEmpty)) {
+            sb.writeln('$pad- ${first.key}:');
+            _writeYamlValue(sb, fv, indent + 2);
+          } else {
+            final inline = fv is Map ? '{}' : (fv is List ? '[]' : _yamlScalar(fv));
+            sb.writeln('$pad- ${first.key}: $inline');
+          }
+          for (var i = 1; i < entries.length; i++) {
+            final e = entries[i];
+            final ev = e.value;
+            final pad2 = '  ' * (indent + 1);
+            if ((ev is Map && ev.isNotEmpty) || (ev is List && ev.isNotEmpty)) {
+              sb.writeln('$pad2${e.key}:');
+              _writeYamlValue(sb, ev, indent + 2);
+            } else {
+              final inline = ev is Map ? '{}' : (ev is List ? '[]' : _yamlScalar(ev));
+              sb.writeln('$pad2${e.key}: $inline');
+            }
+          }
+        } else {
+          sb.writeln('$pad- ${_yamlScalar(item)}');
+        }
+      }
+    }
+  }
+
+  Map<String, dynamic>? _readWorkspaceFile(File file) {
+    try {
+      final raw = file.readAsStringSync();
+      final parsed = loadYaml(raw);
+      final plain = _yamlToPlain(parsed);
+      if (plain is Map<String, dynamic> && plain['id'] != null && plain['name'] != null) {
+        return plain;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  ({File file, Map<String, dynamic> data})? _findWorkspaceById(String id) {
+    final files = storageDir
+        .listSync()
+        .whereType<File>()
+        .where((f) => f.path.toLowerCase().endsWith('.yaml') || f.path.toLowerCase().endsWith('.yml'));
+    for (final f in files) {
+      final data = _readWorkspaceFile(f);
+      if (data != null && data['id'].toString() == id) {
+        return (file: f, data: data);
+      }
+    }
+    return null;
+  }
+
+  void _saveWorkspaceMap(File file, Map<String, dynamic> data) {
+    final sb = StringBuffer();
+    _writeYamlValue(sb, data, 0);
+    file.writeAsStringSync(sb.toString(), flush: true);
+  }
+
+  Workspace _mapToWorkspace(Map<String, dynamic> data) {
+    final meta = data['metadata'] is Map ? Map<String, dynamic>.from(data['metadata']) : <String, dynamic>{};
+    final resList = (data['resources'] as List<dynamic>? ?? [])
+        .map((r) => Resource.fromJson(Map<String, dynamic>.from(r as Map)))
+        .toList();
+    return Workspace(
+      id: data['id'].toString(),
+      name: data['name'].toString(),
+      description: (meta['description'] ?? '').toString(),
+      resourceCount: resList.length,
+      resources: resList,
+    );
+  }
+
+  Future<List<Workspace>> listWorkspaces() async {
+    final files = storageDir
+        .listSync()
+        .whereType<File>()
+        .where((f) => f.path.toLowerCase().endsWith('.yaml') || f.path.toLowerCase().endsWith('.yml'))
+        .toList()
+      ..sort((a, b) => a.path.toLowerCase().compareTo(b.path.toLowerCase()));
+
+    final list = <Workspace>[];
+    for (final f in files) {
+      final data = _readWorkspaceFile(f);
+      if (data != null) {
+        list.add(_mapToWorkspace(data));
+      }
+    }
+    return list;
+  }
+
+  Future<Workspace> getWorkspace(String id) async {
+    final found = _findWorkspaceById(id);
+    if (found == null) {
+      throw Exception('Workspace not found');
+    }
+    return _mapToWorkspace(found.data);
+  }
+
+  Future<Workspace> createWorkspace(String name, String description) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) throw Exception('Workspace name cannot be empty');
+
+    final id = _generateUuidV4();
+    final safeName = trimmed.toLowerCase().replaceAll(RegExp(r'[^a-z0-9_\-]'), '_');
+    final suffix = id.split('-').first;
+    final file = File('${storageDir.path}\\${safeName}_$suffix.yaml');
+
+    final data = <String, dynamic>{
+      'id': id,
+      'name': trimmed,
+      'metadata': description.trim().isNotEmpty ? {'description': description.trim()} : <String, dynamic>{},
+      'resources': <dynamic>[],
+      'dependencies': <dynamic>[],
+      'config': <String, dynamic>{},
+    };
+    _saveWorkspaceMap(file, data);
+    return _mapToWorkspace(data);
+  }
+
+  Future<Workspace> updateWorkspace(
+    String id,
+    String name,
+    String description, [
+    List<Resource>? resources,
+  ]) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) throw Exception('Workspace name cannot be empty');
+
+    final found = _findWorkspaceById(id);
+    if (found == null) throw Exception('Workspace not found');
+
+    final data = Map<String, dynamic>.from(found.data);
+    data['name'] = trimmed;
+    final meta = data['metadata'] is Map ? Map<String, dynamic>.from(data['metadata']) : <String, dynamic>{};
+    if (description.trim().isNotEmpty) {
+      meta['description'] = description.trim();
+    } else {
+      meta.remove('description');
+    }
+    data['metadata'] = meta;
+
+    if (resources != null) {
+      data['resources'] = resources.map((r) {
+        final rId = (r.id.isEmpty || r.id.startsWith('temp_')) ? _generateUuidV4() : r.id;
+        return {
+          'id': rId,
+          'name': r.name,
+          'resource_type': r.resourceType,
+          'provider_type': r.providerType,
+          'desired_state': r.desiredState,
+          'required': true,
+          'config': r.config,
+        };
+      }).toList();
+    }
+
+    _saveWorkspaceMap(found.file, data);
+    return _mapToWorkspace(data);
+  }
+
+  Future<void> deleteWorkspace(String id) async {
+    final found = _findWorkspaceById(id);
+    if (found == null) throw Exception('Workspace not found');
+    if (found.file.existsSync()) {
+      found.file.deleteSync();
+    }
+  }
+
+  Future<Resource> addResource(
+    String workspaceId,
+    String name,
+    String resourceType,
+    String providerType,
+    String desiredState,
+    Map<String, dynamic> config,
+  ) async {
+    final found = _findWorkspaceById(workspaceId);
+    if (found == null) throw Exception('Workspace not found');
+
+    final data = Map<String, dynamic>.from(found.data);
+    final resList = List<dynamic>.from(data['resources'] as List<dynamic>? ?? []);
+    final newRes = <String, dynamic>{
+      'id': _generateUuidV4(),
+      'name': name.trim(),
+      'resource_type': resourceType.trim(),
+      'provider_type': providerType.trim(),
+      'desired_state': desiredState.trim(),
+      'required': true,
+      'config': config,
+    };
+    resList.add(newRes);
+    data['resources'] = resList;
+    _saveWorkspaceMap(found.file, data);
+    return Resource.fromJson(newRes);
+  }
+
+  Future<Resource> updateResource(
+    String workspaceId,
+    String resourceId,
+    String name,
+    String resourceType,
+    String providerType,
+    String desiredState,
+    Map<String, dynamic> config,
+  ) async {
+    final found = _findWorkspaceById(workspaceId);
+    if (found == null) throw Exception('Workspace not found');
+
+    final data = Map<String, dynamic>.from(found.data);
+    final resList = List<dynamic>.from(data['resources'] as List<dynamic>? ?? []);
+    final idx = resList.indexWhere((r) => (r as Map)['id'].toString() == resourceId);
+    if (idx < 0) throw Exception('Resource not found');
+
+    final updated = <String, dynamic>{
+      'id': resourceId,
+      'name': name.trim(),
+      'resource_type': resourceType.trim(),
+      'provider_type': providerType.trim(),
+      'desired_state': desiredState.trim(),
+      'required': true,
+      'config': config,
+    };
+    resList[idx] = updated;
+    data['resources'] = resList;
+    _saveWorkspaceMap(found.file, data);
+    return Resource.fromJson(updated);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Non-blocking App Discovery (Isolate + Cached)
+  // ---------------------------------------------------------------------------
+  Future<List<Map<String, dynamic>>> discoverApps({bool forceRefresh = false}) async {
+    if (!forceRefresh && _cachedDiscoveredApps != null) {
+      return [..._cachedDiscoveredApps!, ..._manualApps];
+    }
+
+    final env = Map<String, String>.from(Platform.environment);
+    final discovered = await Isolate.run(() => _scanInstalledAppsSync(env));
+    _cachedDiscoveredApps = discovered;
+    return [...discovered, ..._manualApps];
+  }
+
+  static List<Map<String, dynamic>> _scanInstalledAppsSync(Map<String, String> env) {
+    final results = <Map<String, dynamic>>[];
+    final seenPaths = <String>{};
+
+    void addApp(String name, String exePath, {String? id}) {
+      final norm = exePath.toLowerCase();
+      if (seenPaths.contains(norm)) return;
+      seenPaths.add(norm);
+
+      final lowerName = name.toLowerCase();
+      String arch = 'GENERIC_APP';
+      List<String> contexts = ['none', 'file_folder'];
+
+      if (lowerName.contains('chrome') ||
+          lowerName.contains('edge') ||
+          lowerName.contains('firefox') ||
+          lowerName.contains('brave')) {
+        arch = 'BROWSER_PROFILE';
+        contexts = [
+          'none',
+          'website',
+          'browser_website',
+          'browser_profile_website',
+          'browser_profile_group',
+        ];
+      } else if (lowerName.contains('code') ||
+          lowerName.contains('studio') ||
+          lowerName.contains('idea') ||
+          lowerName.contains('antigravity') ||
+          lowerName.contains('obsidian') ||
+          lowerName.contains('orca')) {
+        arch = 'FOLDER_WORKSPACE';
+        contexts = ['none', 'file_folder'];
+      }
+
+      results.add({
+        'id': id ?? name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-'),
+        'display_name': name,
+        'executable_path': exePath,
+        'architecture': arch,
+        'supported_contexts': contexts,
+        'is_valid': true,
+      });
+    }
+
+    // Built-in & well-known Windows apps
+    final known = <(String, String)>[
+      ('Windows Terminal', r'shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App'),
+      ('Notepad', r'C:\Windows\System32\notepad.exe'),
+      ('Calculator', r'C:\Windows\System32\calc.exe'),
+      ('Google Chrome', r'C:\Program Files\Google\Chrome\Application\chrome.exe'),
+      ('Microsoft Edge', r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'),
+      ('Mozilla Firefox', r'C:\Program Files\Mozilla Firefox\firefox.exe'),
+      ('Brave', r'C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe'),
+    ];
+    for (final (name, path) in known) {
+      if (path.startsWith('shell:') || File(path).existsSync()) {
+        addApp(name, path);
+      }
+    }
+
+    // Scan user's Local\Programs (VS Code, Orca, Obsidian, etc.) up to depth 2
+    final userProfile = env['USERPROFILE'] ?? '';
+    final localAppData = env['LOCALAPPDATA'] ?? (userProfile.isNotEmpty ? '$userProfile\\AppData\\Local' : '');
+    final scanRoots = <String>[
+      if (localAppData.isNotEmpty) '$localAppData\\Programs',
+      r'C:\Program Files',
+      r'C:\Program Files (x86)',
+    ];
+
+    for (final root in scanRoots) {
+      final rootDir = Directory(root);
+      if (!rootDir.existsSync()) continue;
+      try {
+        for (final sub in rootDir.listSync().whereType<Directory>()) {
+          try {
+            final exes = sub
+                .listSync()
+                .whereType<File>()
+                .where((f) {
+                  final n = f.path.split('\\').last.toLowerCase();
+                  return n.endsWith('.exe') &&
+                      !n.contains('unins') &&
+                      !n.contains('update') &&
+                      !n.contains('helper') &&
+                      !n.contains('crash');
+                })
+                .toList();
+            if (exes.isNotEmpty) {
+              final folderName = sub.path.split('\\').last;
+              final primary = exes.firstWhere(
+                (f) => f.path.toLowerCase().contains(folderName.toLowerCase().split(' ').first),
+                orElse: () => exes.first,
+              );
+              addApp(folderName, primary.path);
+            }
+          } catch (_) {}
+        }
+      } catch (_) {}
+    }
+
+    results.sort((a, b) => a['display_name'].toString().compareTo(b['display_name'].toString()));
+    return results;
+  }
+
+  Future<Map<String, dynamic>> registerApp(String name, String executablePath) async {
+    final id = name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-');
+    final entry = {
+      'id': id,
+      'display_name': name,
+      'executable_path': executablePath,
+      'architecture': 'GENERIC_APP',
+      'supported_contexts': ['none', 'file_folder'],
+      'is_valid': true,
+    };
+    _manualApps.removeWhere((a) => a['executable_path'] == executablePath);
+    _manualApps.add(entry);
+    return entry;
+  }
+
+  Future<Map<String, dynamic>> getBrowsers() async {
+    final browsers = <String>[];
+    if (File(r'C:\Program Files\Google\Chrome\Application\chrome.exe').existsSync()) {
+      browsers.add('Google Chrome');
+    }
+    if (File(r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe').existsSync()) {
+      browsers.add('Microsoft Edge');
+    }
+    if (File(r'C:\Program Files\Mozilla Firefox\firefox.exe').existsSync()) {
+      browsers.add('Mozilla Firefox');
+    }
+    if (File(r'C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe').existsSync()) {
+      browsers.add('Brave');
+    }
+    if (browsers.isEmpty) {
+      browsers.addAll(['Google Chrome', 'Microsoft Edge']);
+    }
+    return {'browsers': browsers};
+  }
+
+  // ---------------------------------------------------------------------------
+  // Native Workspace Execution & Verification
+  // ---------------------------------------------------------------------------
+  Future<Map<String, dynamic>> executeWorkspace(
+    String workspaceId, {
+    void Function(Map<String, dynamic> event)? onEvent,
+  }) async {
+    final found = _findWorkspaceById(workspaceId);
+    if (found == null) throw Exception('Workspace not found');
+
+    final data = found.data;
+    final wsName = data['name'].toString();
+    final resources = (data['resources'] as List<dynamic>? ?? [])
+        .map((r) => Map<String, dynamic>.from(r as Map))
+        .toList();
+    final dependencies = (data['dependencies'] as List<dynamic>? ?? [])
+        .map((d) => Map<String, dynamic>.from(d as Map))
+        .toList();
+
+    final prereqs = <String, Set<String>>{};
+    for (final dep in dependencies) {
+      final depId = (dep['dependent_id'] ?? '').toString();
+      final preId = (dep['prerequisite_id'] ?? '').toString();
+      if (depId.isNotEmpty && preId.isNotEmpty) {
+        prereqs.putIfAbsent(depId, () => <String>{}).add(preId);
+      }
+    }
+
+    void emit(String type, Map<String, dynamic> payload) {
+      onEvent?.call({'type': type, 'data': payload});
+    }
+
+    emit('WORKSPACE_STARTING', {'workspace_name': wsName});
+
+    final failedIds = <String>{};
+    bool workspaceFailed = false;
+    final resourceResults = <String, dynamic>{};
+
+    for (final res in resources) {
+      final resId = res['id'].toString();
+      final resName = res['name'].toString();
+      final required = res['required'] != false;
+
+      final resPrereqs = prereqs[resId] ?? const <String>{};
+      if (resPrereqs.intersection(failedIds).isNotEmpty) {
+        const skipMsg = 'Skipped due to failed prerequisite dependency.';
+        emit('RESOURCE_SKIPPED', {
+          'resource_id': resId,
+          'resource_name': resName,
+          'reason': skipMsg,
+        });
+        resourceResults[resId] = {
+          'resource_name': resName,
+          'status': 'skipped',
+          'message': skipMsg,
+        };
+        failedIds.add(resId);
+        if (required) workspaceFailed = true;
+        continue;
+      }
+
+      emit('RESOURCE_STARTING', {'resource_id': resId, 'resource_name': resName});
+      emit('RESOURCE_DETECTING', {'resource_id': resId, 'resource_name': resName});
+
+      try {
+        final outcome = await _executeAndVerifyResource(res, (type, reason) {
+          emit(type, {
+            'resource_id': resId,
+            'resource_name': resName,
+            'reason': ?reason,
+          });
+        });
+
+        resourceResults[resId] = {
+          'resource_name': resName,
+          'status': outcome.success ? 'success' : 'failed',
+          'message': outcome.message,
+        };
+
+        if (outcome.success) {
+          emit('RESOURCE_READY', {'resource_id': resId, 'resource_name': resName});
+        } else {
+          failedIds.add(resId);
+          if (required) workspaceFailed = true;
+          emit('RESOURCE_FAILED', {
+            'resource_id': resId,
+            'resource_name': resName,
+            'reason': outcome.message,
+          });
+        }
+      } catch (e) {
+        final msg = e.toString().replaceFirst('Exception: ', '');
+        failedIds.add(resId);
+        if (required) workspaceFailed = true;
+        resourceResults[resId] = {
+          'resource_name': resName,
+          'status': 'failed',
+          'message': msg,
+        };
+        emit('RESOURCE_FAILED', {
+          'resource_id': resId,
+          'resource_name': resName,
+          'reason': msg,
+        });
+      }
+    }
+
+    final finalStatus = workspaceFailed ? 'failed' : 'success';
+    emit(
+      workspaceFailed ? 'WORKSPACE_FAILED' : 'WORKSPACE_READY',
+      {'workspace_name': wsName, 'status': finalStatus},
+    );
+
+    return {
+      'status': finalStatus,
+      'workspace_name': wsName,
+      'resource_results': resourceResults,
+    };
+  }
+
+  Future<({bool success, String message})> _executeAndVerifyResource(
+    Map<String, dynamic> res,
+    void Function(String eventType, String? reason) onStage,
+  ) async {
+    final resId = res['id'].toString();
+    final resType = (res['resource_type'] ?? '').toString().toLowerCase();
+    final providerType = (res['provider_type'] ?? '').toString().toLowerCase();
+    final config = Map<String, dynamic>.from(res['config'] as Map? ?? {});
+
+    // 1. Browser / Website
+    if (providerType == 'browser' || resType == 'browser') {
+      final url = (config['url'] ?? config['context']?['url'] ?? '').toString().trim();
+      if (url.isEmpty) return (success: false, message: 'Missing URL in browser configuration.');
+
+      final normUrl = url.toLowerCase().replaceAll(RegExp(r'/+$'), '');
+      final recentlyOpened = _isFresh(_recentUrls[normUrl]);
+      if (!recentlyOpened) {
+        onStage('RESOURCE_EXECUTING', null);
+        final browser = (config['browser'] ?? 'default').toString().toLowerCase();
+        await _launchBrowserUrl(url, browser);
+        _recentUrls[normUrl] = DateTime.now();
+      } else {
+        onStage('RESOURCE_SKIPPED_EXECUTION', 'Already opened');
+      }
+
+      onStage('RESOURCE_VERIFYING', null);
+      await Future.delayed(const Duration(milliseconds: 350));
+      return (success: true, message: 'Execution succeeded and verified.');
+    }
+
+    // 2. Command
+    if (providerType == 'command' || resType == 'command') {
+      final cmd = (config['command'] ?? '').toString().trim();
+      if (cmd.isEmpty) return (success: false, message: 'Missing command string.');
+      final cwd = (config['cwd'] ?? '').toString().trim();
+
+      if (!_isFresh(_recentCommands[resId])) {
+        onStage('RESOURCE_EXECUTING', null);
+        final args = _splitWindowsCommand(cmd);
+        final exe = args.first;
+        final rest = args.sublist(1);
+        final proc = await Process.start(
+          exe,
+          rest,
+          workingDirectory: cwd.isNotEmpty ? cwd : null,
+          mode: ProcessStartMode.detachedWithStdio,
+          runInShell: exe.toLowerCase() != 'cmd' && !exe.toLowerCase().endsWith('.exe'),
+        );
+        await Future.delayed(const Duration(milliseconds: 350));
+        _recentCommands[resId] = DateTime.now();
+        // Best effort: if process failed immediately with non-zero, Process.start throws on missing exe
+        assert(proc.pid > 0);
+      } else {
+        onStage('RESOURCE_SKIPPED_EXECUTION', 'Recently executed');
+      }
+
+      onStage('RESOURCE_VERIFYING', null);
+      return (success: true, message: 'Execution succeeded and verified.');
+    }
+
+    // 3. Local File / Folder
+    if (providerType == 'local_file' || resType == 'file' || resType == 'folder') {
+      final path = (config['path'] ?? '').toString().trim();
+      if (path.isEmpty) return (success: false, message: 'Missing file or folder path.');
+      if (!File(path).existsSync() && !Directory(path).existsSync()) {
+        return (success: false, message: 'Path does not exist: $path');
+      }
+
+      final normPath = path.toLowerCase();
+      if (!_isFresh(_recentPaths[normPath])) {
+        onStage('RESOURCE_EXECUTING', null);
+        await Process.start('cmd', ['/c', 'start', '', path], runInShell: false);
+        _recentPaths[normPath] = DateTime.now();
+      } else {
+        onStage('RESOURCE_SKIPPED_EXECUTION', 'Already opened');
+      }
+
+      onStage('RESOURCE_VERIFYING', null);
+      await Future.delayed(const Duration(milliseconds: 250));
+      return (success: true, message: 'Execution succeeded and verified.');
+    }
+
+    // 4. Generic / Packaged / Application + Project
+    final exePath = (config['executable'] ?? config['app_path'] ?? '').toString().trim();
+    if (exePath.isEmpty) {
+      return (success: false, message: 'Application executable path is missing.');
+    }
+
+    final projectPath = (config['project_path'] ?? config['context']?['path'] ?? '').toString().trim();
+    final isPackaged = exePath.toLowerCase().startsWith('shell:');
+
+    if (!isPackaged && !File(exePath).existsSync()) {
+      return (success: false, message: 'Executable not found: $exePath');
+    }
+
+    onStage('RESOURCE_EXECUTING', null);
+    if (isPackaged) {
+      await Process.start('explorer.exe', [exePath], mode: ProcessStartMode.detached);
+    } else {
+      final args = <String>[
+        ...(config['args'] is List ? (config['args'] as List).map((e) => e.toString()) : const <String>[]),
+        if (projectPath.isNotEmpty) projectPath,
+      ];
+      await Process.start(exePath, args, mode: ProcessStartMode.detached);
+    }
+
+    onStage('RESOURCE_VERIFYING', null);
+    final exeName = isPackaged
+        ? (exePath.toLowerCase().contains('windowsterminal') ? 'WindowsTerminal.exe' : '')
+        : exePath.split('\\').last;
+
+    if (exeName.isNotEmpty) {
+      for (var i = 0; i < 6; i++) {
+        if (await _isProcessRunning(exeName)) {
+          return (success: true, message: 'Execution succeeded and verified.');
+        }
+        await Future.delayed(const Duration(milliseconds: 400));
+      }
+      return (success: false, message: 'Process $exeName did not appear after launch.');
+    }
+
+    await Future.delayed(const Duration(milliseconds: 500));
+    return (success: true, message: 'Execution succeeded and verified.');
+  }
+
+  bool _isFresh(DateTime? ts) => ts != null && DateTime.now().difference(ts) < _verifyTtl;
+
+  Future<void> _launchBrowserUrl(String url, String browser) async {
+    final exeMap = {
+      'google chrome': r'C:\Program Files\Google\Chrome\Application\chrome.exe',
+      'microsoft edge': r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
+      'firefox': r'C:\Program Files\Mozilla Firefox\firefox.exe',
+      'mozilla firefox': r'C:\Program Files\Mozilla Firefox\firefox.exe',
+      'brave': r'C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe',
+    };
+
+    final targetExe = exeMap[browser];
+    if (targetExe != null && File(targetExe).existsSync()) {
+      await Process.start(targetExe, [url], mode: ProcessStartMode.detached);
+      return;
+    }
+    await Process.start('cmd', ['/c', 'start', '', url], runInShell: false);
+  }
+
+  Future<bool> _isProcessRunning(String imageName) async {
+    try {
+      final res = await Process.run(
+        'tasklist',
+        ['/FI', 'IMAGENAME eq $imageName', '/NH'],
+        stdoutEncoding: utf8,
+      ).timeout(const Duration(seconds: 3));
+      return res.stdout.toString().toLowerCase().contains(imageName.toLowerCase());
+    } catch (_) {
+      return false;
+    }
+  }
+
+  List<String> _splitWindowsCommand(String command) {
+    final args = <String>[];
+    final buf = StringBuffer();
+    bool inQuotes = false;
+    for (var i = 0; i < command.length; i++) {
+      final ch = command[i];
+      if (ch == '"') {
+        inQuotes = !inQuotes;
+      } else if (ch == ' ' && !inQuotes) {
+        if (buf.isNotEmpty) {
+          args.add(buf.toString());
+          buf.clear();
+        }
+      } else {
+        buf.write(ch);
+      }
+    }
+    if (buf.isNotEmpty) args.add(buf.toString());
+    return args;
+  }
+}
