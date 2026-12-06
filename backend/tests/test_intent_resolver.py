@@ -220,3 +220,179 @@ def test_another_app_cannot_satisfy_resource():
     resolved = IntentResolver.resolve_resource(res)
     assert resolved.config["executable"] != "C:\\AndroidStudio\\studio64.exe"
     assert resolved.config["executable"] == "C:\\VSCode\\Code.exe"
+
+
+def test_windows_path_with_backslash_w_in_template():
+    """Verify that Windows paths with backslashes (\\w, \\t, \\1) do not crash re.sub."""
+    from app.discovery.capabilities import CapabilityProfile
+
+    app_record = AppRecord(
+        identity=ApplicationIdentity(
+            id="test-editor",
+            display_name="Test Editor",
+            app_type="desktop",
+            executable_path="C:\\Editor\\editor.exe"
+        ),
+        classification=ApplicationClassification.USER_APPLICATION,
+        architecture=ApplicationArchitecture.UNKNOWN,
+        capabilities=CapabilityProfile(
+            file_template='"C:\\Editor\\editor.exe" "%1"',
+            folder_template='"C:\\Editor\\editor.exe" "%V"'
+        )
+    )
+    app_registry.register(app_record)
+
+    # Tricky path with \w (e.g. \wrkspc) and \t (e.g. \tools)
+    tricky_path = "E:\\wrkspc\\tools\\project"
+    res = Resource(
+        id=uuid.uuid4(),
+        name="Tricky Editor",
+        resource_type="application_context",
+        provider_type="intent",
+        desired_state=DesiredState.RUNNING,
+        config={
+            "app_id": "test-editor",
+            "project_path": tricky_path
+        }
+    )
+
+    resolved = IntentResolver.resolve_resource(res)
+    assert resolved.provider_type == "generic_application"
+    assert resolved.config["executable"] == "C:\\Editor\\editor.exe"
+    expected_path = os.path.normpath(tricky_path)
+    assert expected_path in resolved.config["args"]
+    assert resolved.config["command_line"] == f'"C:\\Editor\\editor.exe" "{expected_path}"'
+
+
+def test_unquoted_template_placeholder():
+    """Verify that unquoted %1 template is correctly quoted without double-quoting."""
+    from app.discovery.capabilities import CapabilityProfile
+
+    app_record = AppRecord(
+        identity=ApplicationIdentity(
+            id="notepad",
+            display_name="Notepad",
+            app_type="desktop",
+            executable_path="C:\\Windows\\notepad.exe"
+        ),
+        classification=ApplicationClassification.USER_APPLICATION,
+        architecture=ApplicationArchitecture.UNKNOWN,
+        capabilities=CapabilityProfile(
+            file_template='notepad.exe %1'
+        )
+    )
+    app_registry.register(app_record)
+
+    path = "C:\\Users\\test file.txt"
+    res = Resource(
+        id=uuid.uuid4(),
+        name="Notepad Resource",
+        resource_type="application_context",
+        provider_type="intent",
+        desired_state=DesiredState.RUNNING,
+        config={
+            "app_id": "notepad",
+            "project_path": path
+        }
+    )
+
+    resolved = IntentResolver.resolve_resource(res)
+    expected_path = os.path.normpath(path)
+    assert resolved.config["command_line"] == f'notepad.exe "{expected_path}"'
+
+
+def test_custom_user_args_preserved():
+    """Verify that user-configured arguments are preserved and not overwritten by context path."""
+    app_record = AppRecord(
+        identity=ApplicationIdentity(
+            id="custom-app",
+            display_name="Custom App",
+            app_type="desktop",
+            executable_path="C:\\App\\app.exe"
+        ),
+        classification=ApplicationClassification.USER_APPLICATION,
+        architecture=ApplicationArchitecture.UNKNOWN
+    )
+    app_registry.register(app_record)
+
+    res = Resource(
+        id=uuid.uuid4(),
+        name="Custom App Res",
+        resource_type="application_context",
+        provider_type="intent",
+        desired_state=DesiredState.RUNNING,
+        config={
+            "app_id": "custom-app",
+            "project_path": "C:\\Docs\\notes.txt",
+            "args": ["--verbose", "--port=9000"]
+        }
+    )
+
+    resolved = IntentResolver.resolve_resource(res)
+    expected_path = os.path.normpath("C:\\Docs\\notes.txt")
+    assert resolved.config["args"] == ["--verbose", "--port=9000", expected_path]
+
+
+def test_browser_profile_intents_resolution():
+    """Verify browser_profile_website and browser_profile_group resolve with preserved properties."""
+    from app.domain.context import ContextType
+
+    res_site = Resource(
+        id=uuid.uuid4(),
+        name="My Docs Site",
+        resource_type="browser_profile_website",
+        provider_type="intent",
+        desired_state=DesiredState.RUNNING,
+        config={
+            "url": "https://example.com/docs",
+            "browser": "chrome",
+            "profile": "Work"
+        }
+    )
+
+    resolved_site = IntentResolver.resolve_resource(res_site)
+    assert resolved_site.provider_type == "browser"
+    assert resolved_site.config["url"] == "https://example.com/docs"
+    assert resolved_site.config["browser"] == "chrome"
+    assert resolved_site.config["profile"] == "Work"
+    assert resolved_site.context.context_type == ContextType.BROWSER_PROFILE_WEBSITE
+
+    res_group = Resource(
+        id=uuid.uuid4(),
+        name="Research Group",
+        resource_type="browser_profile_group",
+        provider_type="intent",
+        desired_state=DesiredState.RUNNING,
+        config={
+            "group": "Research",
+            "browser": "edge",
+            "profile": "Default"
+        }
+    )
+
+    resolved_group = IntentResolver.resolve_resource(res_group)
+    assert resolved_group.provider_type == "browser"
+    assert resolved_group.config["group"] == "Research"
+    assert resolved_group.config["browser"] == "edge"
+    assert resolved_group.config["profile"] == "Default"
+    assert resolved_group.context.context_type == ContextType.BROWSER_PROFILE_GROUP
+
+
+def test_standalone_folder_intent_resolution():
+    """Verify folder standalone intent normalizes slashes and sets local_file provider."""
+    res = Resource(
+        id=uuid.uuid4(),
+        name="Folder Target",
+        resource_type="folder",
+        provider_type="intent",
+        desired_state=DesiredState.READY,
+        config={
+            "path": ' "C:/workspace/my_project/" '
+        }
+    )
+
+    resolved = IntentResolver.resolve_resource(res)
+    assert resolved.provider_type == "local_file"
+    assert resolved.config["path"] == os.path.normpath("C:/workspace/my_project")
+    assert resolved.desired_state == DesiredState.READY
+

@@ -422,7 +422,17 @@ class Context(BaseModel):
         if "url" in config and config["url"]:
             return cls.from_website(
                 url=str(config["url"]),
-                browser=config.get("browser")
+                browser=config.get("browser"),
+                profile=config.get("profile")
+            )
+
+        # Browser group
+        if "group" in config or "group_name" in config:
+            return cls(
+                context_type=ContextType.BROWSER_PROFILE_GROUP,
+                browser=config.get("browser"),
+                profile=config.get("profile"),
+                group=config.get("group") or config.get("group_name")
             )
 
         # Virtual machine
