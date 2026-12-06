@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:window_manager/window_manager.dart';
@@ -5,8 +6,40 @@ import 'package:window_manager/window_manager.dart';
 import 'core/theme.dart';
 import 'ui/workspace/workspace_home_screen.dart';
 
+Process? _embeddedBackendProcess;
+
+Future<void> _ensureBundledBackendRunning() async {
+  if (!Platform.isWindows) return;
+  try {
+    final exeDir = File(Platform.resolvedExecutable).parent.path;
+    final backendExe = File('$exeDir\\aegis-backend.exe');
+    if (!await backendExe.exists()) return;
+
+    try {
+      final socket = await Socket.connect(
+        '127.0.0.1',
+        8000,
+        timeout: const Duration(milliseconds: 250),
+      );
+      socket.destroy();
+      return; // Already running
+    } catch (_) {
+      // Not listening yet; start bundled backend
+    }
+
+    _embeddedBackendProcess = await Process.start(
+      backendExe.path,
+      [],
+      workingDirectory: exeDir,
+    );
+  } catch (e) {
+    debugPrint('[Aegis] Bundled backend startup skipped: $e');
+  }
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await _ensureBundledBackendRunning();
   
   // Initialize window manager
   await windowManager.ensureInitialized();

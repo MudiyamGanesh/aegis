@@ -11,9 +11,9 @@ def start():
     settings = get_settings()
     # Start the application using Uvicorn
     uvicorn.run(
-        "main:app", 
-        host=settings.host, 
-        port=settings.port, 
+        app,
+        host=settings.host,
+        port=settings.port,
         reload=False
     )
 

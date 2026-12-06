@@ -32,3 +32,9 @@ vm_screenshot.png
 .pytest_cache/
 .coverage
 htmlcov/
+
+# Build / Packaging artifacts
+backend/dist/
+backend/build/
+backend/*.spec
+dist/
