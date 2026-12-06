@@ -138,9 +138,11 @@ class IntentResolver:
                     executable = app_record.identity.executable_path
                     config["display_name"] = app_record.identity.display_name
             
-            # Fallback to app_path if app_id wasn't found/valid, but we really want an executable.
-            if not executable and app_path:
-                executable = app_path.strip('"').strip("'")
+            # Fallback to app_path or executable if app_id wasn't found/valid.
+            if not executable:
+                raw_exec = app_path or config.get("executable")
+                if isinstance(raw_exec, str) and raw_exec.strip():
+                    executable = raw_exec.strip().strip('"').strip("'")
                 
             if not executable:
                 raise ValueError(f"Application intent missing valid app_id or app_path for resource {res.id}")
