@@ -1,11 +1,13 @@
 import os
+import time
 import subprocess
 from app.domain.resource import Resource
 from app.domain.state import DesiredState, CurrentState
 from app.providers.base import BaseProvider
 
 
-_OPENED_PATHS: set[str] = set()
+_OPENED_PATHS: dict[str, float] = {}
+_VERIFY_TTL_SECONDS = 15.0
 
 
 class LocalFileProvider(BaseProvider):
@@ -30,7 +32,8 @@ class LocalFileProvider(BaseProvider):
             return CurrentState.ABSENT.value
             
         target_norm = self._normalize_path(path)
-        if target_norm in _OPENED_PATHS:
+        ts = _OPENED_PATHS.get(target_norm)
+        if ts is not None and (time.monotonic() - ts) < _VERIFY_TTL_SECONDS:
             return CurrentState.READY.value
 
         basename = os.path.basename(path).lower()
@@ -93,7 +96,7 @@ class LocalFileProvider(BaseProvider):
                 os.startfile(path)
             else:
                 subprocess.Popen(["xdg-open", path])
-            _OPENED_PATHS.add(self._normalize_path(path))
+            _OPENED_PATHS[self._normalize_path(path)] = time.monotonic()
         except Exception as e:
             raise RuntimeError(f"Failed to open path {path}: {e}")
 

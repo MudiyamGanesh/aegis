@@ -1,11 +1,14 @@
 import os
+import time
+import asyncio
 import subprocess
 from app.domain.resource import Resource
 from app.domain.state import DesiredState, CurrentState
 from app.providers.base import BaseProvider
 
-# Track executed commands by ID so detect can return READY after execution
-_EXECUTED_COMMANDS = set()
+# Track recently executed commands (resource_id -> monotonic timestamp) for post-execute verification
+_EXECUTED_COMMANDS: dict[str, float] = {}
+_VERIFY_TTL_SECONDS = 15.0
 
 class CommandProvider(BaseProvider):
     """
@@ -35,7 +38,8 @@ class CommandProvider(BaseProvider):
         Commands represent point-in-time actions (unless backgrounded). 
         For simple execution, we treat it as absent initially, and it reaches ready after execution.
         """
-        if str(resource.id) in _EXECUTED_COMMANDS:
+        ts = _EXECUTED_COMMANDS.get(str(resource.id))
+        if ts is not None and (time.monotonic() - ts) < _VERIFY_TTL_SECONDS:
             return CurrentState.READY.value
         return CurrentState.ABSENT.value
 
@@ -53,7 +57,8 @@ class CommandProvider(BaseProvider):
         import shlex
         import shutil
         if isinstance(command, str):
-            args = shlex.split(command, posix=(os.name != 'nt'))
+            raw_args = shlex.split(command, posix=(os.name != 'nt'))
+            args = [a.strip('"').strip("'") if (a.startswith('"') and a.endswith('"')) or (a.startswith("'") and a.endswith("'")) else a for a in raw_args]
         else:
             args = list(command)
 
@@ -71,12 +76,16 @@ class CommandProvider(BaseProvider):
                 args = ['cmd.exe', '/c', *args]
 
         try:
-            subprocess.Popen(
+            proc = subprocess.Popen(
                 args,
                 cwd=cwd if cwd else None,
                 creationflags=creationflags
             )
-            _EXECUTED_COMMANDS.add(str(resource.id))
+            await asyncio.sleep(0.35)
+            rc = proc.poll()
+            if isinstance(rc, int) and rc != 0:
+                raise RuntimeError(f"Command '{args[0]}' exited immediately with code {rc}")
+            _EXECUTED_COMMANDS[str(resource.id)] = time.monotonic()
         except Exception as e:
             raise RuntimeError(f"Failed to execute command '{args[0]}': {e}")
 

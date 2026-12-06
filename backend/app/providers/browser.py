@@ -1,4 +1,5 @@
 import os
+import time
 import logging
 import shutil
 import subprocess
@@ -10,7 +11,8 @@ from app.domain.state import DesiredState, CurrentState
 from app.providers.base import BaseProvider
 
 logger = logging.getLogger(__name__)
-_OPENED_URLS: set[str] = set()
+_OPENED_URLS: dict[str, float] = {}
+_VERIFY_TTL_SECONDS = 15.0
 
 
 def _get_window_titles():
@@ -178,7 +180,8 @@ class BrowserProvider(BaseProvider):
         except Exception as e:
             logger.warning("Exception during browser detection: %s", e)
 
-        if target_url_norm in _OPENED_URLS and self._is_browser_process_running(browser):
+        ts = _OPENED_URLS.get(target_url_norm)
+        if ts is not None and (time.monotonic() - ts) < _VERIFY_TTL_SECONDS and self._is_browser_process_running(browser):
             return CurrentState.RUNNING.value
 
         return CurrentState.STOPPED.value
@@ -227,7 +230,7 @@ class BrowserProvider(BaseProvider):
                     subprocess.Popen([resolved, url])
                 else:
                     os.startfile(url)
-            _OPENED_URLS.add(target_url_norm)
+            _OPENED_URLS[target_url_norm] = time.monotonic()
         except Exception as e:
             raise RuntimeError(f"Failed to launch browser for {url}: {e}")
 
