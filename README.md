@@ -4,6 +4,16 @@ A lightweight workspace orchestration platform that initializes, reconciles, and
 
 ---
 
+## Download (Windows)
+
+* **Windows Installer (`.exe`):** [Aegis-Setup-v1.0.0.exe](https://github.com/MudiyamGanesh/aegis/releases/download/v1.0.0/Aegis-Setup-v1.0.0.exe)
+* **Portable Bundle (`.zip`):** [Aegis-Portable-v1.0.0-win64.zip](https://github.com/MudiyamGanesh/aegis/releases/download/v1.0.0/Aegis-Portable-v1.0.0-win64.zip)
+* **All Releases:** https://github.com/MudiyamGanesh/aegis/releases
+
+*(Both packages include the bundled `aegis-backend.exe` and Flutter desktop client — no separate Python or Flutter installation required.)*
+
+---
+
 ## Architecture
 
 * **Desktop Client (`frontend/`):** Flutter Windows desktop application featuring a workspace launcher, resource & workspace builder, live WebSocket execution progress view, and settings/diagnostics screen.
