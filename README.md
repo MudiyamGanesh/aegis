@@ -1,24 +1,95 @@
 # Aegis
 
-**Aegis** is a lightweight Windows workspace orchestration platform that initializes, reconciles, and verifies complete developer workspaces in one click—launching IDEs, terminals, browser URLs, console commands, files, and virtual machines as a single declarative unit.
+**Aegis** is a Windows workspace orchestration platform that initializes, reconciles, and verifies complete developer environments in one click—launching IDEs, terminals, browser URLs, console commands, files, and virtual machines as a single declarative unit.
 
 - **Landing Page:** https://aegis-orchestrator-zeta.vercel.app
 - **Windows Installer (`Aegis-Setup.exe`):** https://github.com/MudiyamGanesh/aegis/releases/download/v1.0.0/Aegis-Setup.exe
 - **Releases:** https://github.com/MudiyamGanesh/aegis/releases
+- **License:** [MIT License](LICENSE)
 
 ---
 
 ## Why Aegis
 
-Traditional startup scripts launch duplicate windows and abort on the first failure. Aegis treats your local environment as **declared state**:
+Traditional startup scripts launch duplicate windows and abort on the first error. Aegis treats your local machine as **declared state**:
 
-```text
-Declare (YAML / UI) → Detect (Live OS State) → Reconcile (Launch Missing) → Verify (WebSocket Readiness)
-```
-
-- **No Duplicate Launches:** Inspects running processes (PID + creation time) and active window titles before starting an application or opening a browser tab.
+- **No Duplicate Launches:** Inspects live OS processes (PID + creation time) and visible window titles before starting an application or opening a browser tab.
 - **Dependency-Aware Failure Isolation:** If one resource fails, only its direct dependents are skipped—all independent tools continue launching cleanly.
 - **Compact Execution Overlay:** When launching a workspace, Aegis transitions to a `380×340` semi-transparent, always-on-top overlay docked at the bottom-right so you can watch applications open behind it.
+
+---
+
+## Reconciliation Lifecycle
+
+```mermaid
+flowchart LR
+    A["Declare (YAML / UI)"] --> B["Detect Live OS State"]
+    B --> C{"Already Satisfied?"}
+    C -- Yes --> D["Skip Execution"]
+    C -- No --> E["Execute Provider"]
+    D --> F["Verify Readiness"]
+    E --> F
+    F -- Verified --> G["Resource Ready"]
+    F -- Failed --> H{"Has Dependents?"}
+    H -- Yes --> I["Skip Direct Dependents"]
+    H -- No --> J["Continue Independent Tasks"]
+```
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart TB
+    subgraph Client["Aegis Desktop Client (Flutter / Windows)"]
+        UI["Launcher · Builder · Execution Overlay · Diagnostics"]
+        WSClient["WebSocket + REST Client"]
+    end
+
+    subgraph Backend["Orchestration Engine (Python / FastAPI)"]
+        API["REST & WebSocket API (/workspaces, /registry, /health, /diagnostics)"]
+        Resolver["Intent Resolver & Dependency Planner"]
+        Orch["Execution Orchestrator (Detect → Reconcile → Verify)"]
+        Storage["YAML Workspace Persistence"]
+    end
+
+    subgraph Providers["Host Providers (Windows OS)"]
+        App["Generic & Packaged Apps"]
+        Browser["Browsers (Chrome, Edge, Firefox, Brave)"]
+        Cmd["Console Commands & VirtualBox VMs"]
+        Files["Local Files & Folders"]
+    end
+
+    UI --> WSClient
+    WSClient <--> API
+    API --> Resolver --> Orch
+    API <--> Storage
+    Orch --> App & Browser & Cmd & Files
+```
+
+---
+
+## Real-Time Execution Flow
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant Flutter as Aegis UI (380x340 Overlay)
+    participant API as FastAPI Backend
+    participant Orch as Orchestrator & Providers
+
+    User->>Flutter: Click Launch Workspace
+    Flutter->>Flutter: Switch to translucent Execution Overlay
+    Flutter->>API: Connect WebSocket /workspaces/{id}/events
+    Flutter->>API: POST /workspaces/{id}/execute
+    API->>Orch: Resolve intents & build execution plan
+    loop For each resource step
+        Orch-->>Flutter: RESOURCE_DETECTING / EXECUTING / VERIFYING
+        Orch->>Orch: Launch & verify state
+        Orch-->>Flutter: RESOURCE_READY or RESOURCE_FAILED
+    end
+    Orch-->>Flutter: WORKSPACE_READY / WORKSPACE_FAILED
+```
 
 ---
 
@@ -35,39 +106,15 @@ Declare (YAML / UI) → Detect (Live OS State) → Reconcile (Launch Missing) �
 
 ---
 
-## Architecture
-
-```text
-┌──────────────────────────────────────────────────────────┐
-│                Aegis Desktop Client (Flutter)            │
-│  Launcher · Workspace Builder · Execution Overlay · Logs │
-└────────────────────────────┬─────────────────────────────┘
-                             │ HTTP REST + WebSocket (/events)
-┌────────────────────────────▼─────────────────────────────┐
-│             Orchestration Backend (FastAPI)              │
-│  Intent Resolver · Planner · Reconciler · Verifier       │
-│  Providers (App, Packaged, Browser, Command, File)       │
-│  YAML Workspace Persistence & App Discovery              │
-└──────────────────────────────────────────────────────────┘
-```
-
-- **Desktop Client (`frontend/`):** Flutter Windows application using `window_manager` for Launcher (`450×360`), Management (maximized), and Execution Overlay (`380×340`, translucent) modes.
-- **Backend (`backend/`):** Python FastAPI + Uvicorn service exposing `/workspaces`, `/workspaces/{id}/execute`, WebSocket `/workspaces/{id}/events`, `/registry`, `/health`, and `/diagnostics`.
-- **Bundled Distribution (`installer/`):** Packaged with PyInstaller (`aegis-backend.exe`) + Inno Setup (`Aegis-Setup.exe`). On startup, the desktop client automatically starts the bundled backend if port `8000` is not already listening.
-
----
-
 ## Installation (Windows)
 
 1. Download **[Aegis-Setup.exe](https://github.com/MudiyamGanesh/aegis/releases/download/v1.0.0/Aegis-Setup.exe)** from the [v1.0.0 Release](https://github.com/MudiyamGanesh/aegis/releases/tag/v1.0.0).
 2. Run the installer and launch **Aegis** from the Start Menu or Desktop shortcut.
-3. *(No separate Python or Flutter installation is required.)*
+3. *(No separate Python or Flutter installation is required—`aegis-backend.exe` is bundled and starts automatically.)*
 
 ---
 
 ## Workspace YAML Format
-
-Workspaces are stored as portable YAML files (managed automatically by the UI):
 
 ```yaml
 id: 5a79a48d-70b0-4787-b40a-47cc371c2419
@@ -148,5 +195,12 @@ aegis/
 ├── frontend/        # Flutter Windows desktop UI, window service, execution overlay, diagnostics
 ├── installer/       # Inno Setup script (aegis.iss) for building Aegis-Setup.exe
 ├── landing-page/    # React + Tailwind CSS product landing page (hosted on Vercel)
+├── LICENSE          # MIT License
 └── README.md
 ```
+
+---
+
+## License
+
+This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.
