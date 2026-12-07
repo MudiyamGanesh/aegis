@@ -14,8 +14,6 @@ class AegisNativeEngine {
 
   static const Duration _verifyTtl = Duration(seconds: 15);
   final Map<String, DateTime> _recentCommands = {};
-  final Map<String, DateTime> _recentPaths = {};
-  final Map<String, DateTime> _recentUrls = {};
   final List<Map<String, dynamic>> _manualApps = [];
   List<Map<String, dynamic>>? _cachedDiscoveredApps;
 
@@ -759,21 +757,33 @@ class AegisNativeEngine {
 
     // 1. Browser / Website (opens in active/last-used profile of selected or default browser)
     if (providerType == 'browser' || resType == 'browser' || resType == 'website') {
-      final url = (config['url'] ?? config['context']?['url'] ?? '').toString().trim();
-      if (url.isEmpty) return (success: false, message: 'Missing URL in website configuration.');
+      final rawUrl = (config['url'] ?? config['context']?['url'] ?? '').toString().trim();
+      if (rawUrl.isEmpty) return (success: false, message: 'Missing URL in website configuration.');
 
-      final normUrl = url.toLowerCase().replaceAll(RegExp(r'/+$'), '');
-      final recentlyOpened = _isFresh(_recentUrls[normUrl]);
+      final url = _normalizeUrl(rawUrl);
       final browser = (config['browser'] ?? config['context']?['browser'] ?? 'default').toString().toLowerCase();
       final exeOverride = (config['executable'] ?? config['app_path'] ?? '').toString().trim();
+      final browserProcs = _browserProcessNames(browser);
 
-      if (!recentlyOpened) {
-        onStage('RESOURCE_EXECUTING', null);
-        await _launchBrowserUrl(url, browser, exeOverride: exeOverride);
-        _recentUrls[normUrl] = DateTime.now();
-      } else {
-        onStage('RESOURCE_SKIPPED_EXECUTION', 'Already opened');
+      // Skip and focus only when the website is visible in an active browser window title
+      final visibleWindows = await _getVisibleWindows();
+      final matchingWindow = _findMatchingWebsiteWindow(visibleWindows, browserProcs, url);
+      if (matchingWindow != null) {
+        onStage('RESOURCE_SKIPPED_EXECUTION', 'Already open');
+        await _focusWindow(matchingWindow.hwnd);
+        return (success: true, message: 'Already open in browser (focused).');
       }
+
+      onStage('RESOURCE_EXECUTING', null);
+      final hasVisibleBrowserWindow = visibleWindows.any(
+        (w) => browserProcs.contains(w.proc.toLowerCase()),
+      );
+      await _launchBrowserUrl(
+        url,
+        browser,
+        exeOverride: exeOverride,
+        forceNewWindow: !hasVisibleBrowserWindow,
+      );
 
       onStage('RESOURCE_VERIFYING', null);
       for (final delayMs in [250, 400, 600]) {
@@ -819,18 +829,22 @@ class AegisNativeEngine {
     if (providerType == 'local_file' || resType == 'file' || resType == 'folder') {
       final path = (config['path'] ?? '').toString().trim();
       if (path.isEmpty) return (success: false, message: 'Missing file or folder path.');
-      if (!File(path).existsSync() && !Directory(path).existsSync()) {
+      final isDir = Directory(path).existsSync();
+      final isFile = File(path).existsSync();
+      if (!isDir && !isFile) {
         return (success: false, message: 'Path does not exist: $path');
       }
 
-      final normPath = path.toLowerCase();
-      if (!_isFresh(_recentPaths[normPath])) {
-        onStage('RESOURCE_EXECUTING', null);
-        await Process.start('cmd', ['/c', 'start', '', path], runInShell: false);
-        _recentPaths[normPath] = DateTime.now();
-      } else {
-        onStage('RESOURCE_SKIPPED_EXECUTION', 'Already opened');
+      final visibleWindows = await _getVisibleWindows();
+      final existingWindow = _findMatchingPathWindow(visibleWindows, path, isDir: isDir);
+      if (existingWindow != null) {
+        onStage('RESOURCE_SKIPPED_EXECUTION', 'Already open');
+        await _focusWindow(existingWindow.hwnd);
+        return (success: true, message: 'Already open (focused).');
       }
+
+      onStage('RESOURCE_EXECUTING', null);
+      await Process.start('cmd', ['/c', 'start', '', path], runInShell: false);
 
       onStage('RESOURCE_VERIFYING', null);
       await Future.delayed(const Duration(milliseconds: 250));
@@ -850,6 +864,28 @@ class AegisNativeEngine {
       return (success: false, message: 'Executable not found: $exePath');
     }
 
+    final visibleWindows = await _getVisibleWindows();
+    final exeName = isPackaged
+        ? (exePath.toLowerCase().contains('windowsterminal') ? 'WindowsTerminal.exe' : '')
+        : exePath.split(RegExp(r'[\\/]')).last;
+    final procStem = exeName.toLowerCase().endsWith('.exe')
+        ? exeName.substring(0, exeName.length - 4).toLowerCase()
+        : exeName.toLowerCase();
+    final resName = (res['name'] ?? config['app_name'] ?? '').toString().trim();
+
+    final existingAppWindow = _findMatchingAppWindow(
+      visibleWindows,
+      procStem: procStem,
+      projectPath: projectPath,
+      appName: resName,
+      isPackaged: isPackaged,
+    );
+    if (existingAppWindow != null) {
+      onStage('RESOURCE_SKIPPED_EXECUTION', 'Already open');
+      await _focusWindow(existingAppWindow.hwnd);
+      return (success: true, message: 'Already open (focused).');
+    }
+
     onStage('RESOURCE_EXECUTING', null);
     if (isPackaged) {
       await Process.start('explorer.exe', [exePath], mode: ProcessStartMode.detached);
@@ -867,9 +903,6 @@ class AegisNativeEngine {
     }
 
     onStage('RESOURCE_VERIFYING', null);
-    final exeName = isPackaged
-        ? (exePath.toLowerCase().contains('windowsterminal') ? 'WindowsTerminal.exe' : '')
-        : exePath.split('\\').last;
 
     if (exeName.isNotEmpty) {
       for (final delayMs in [200, 400, 600, 800]) {
@@ -887,31 +920,328 @@ class AegisNativeEngine {
 
   bool _isFresh(DateTime? ts) => ts != null && DateTime.now().difference(ts) < _verifyTtl;
 
-  Future<void> _launchBrowserUrl(String url, String browser, {String exeOverride = ''}) async {
+  String _normalizeUrl(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return trimmed;
+    if (RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*://').hasMatch(trimmed)) {
+      return trimmed;
+    }
+    return 'https://$trimmed';
+  }
+
+  List<String> _browserProcessNames(String browser) {
+    final map = {
+      'google chrome': ['chrome'],
+      'chrome': ['chrome'],
+      'microsoft edge': ['msedge'],
+      'edge': ['msedge'],
+      'firefox': ['firefox'],
+      'mozilla firefox': ['firefox'],
+      'brave': ['brave'],
+    };
+    return map[browser] ?? ['chrome', 'msedge', 'firefox', 'brave'];
+  }
+
+  String? _resolveBrowserExe(String browser, {String exeOverride = ''}) {
     if (exeOverride.isNotEmpty &&
         !exeOverride.toLowerCase().startsWith('shell:') &&
         File(exeOverride).existsSync()) {
-      await Process.start(exeOverride, [url], mode: ProcessStartMode.detached);
-      return;
+      return exeOverride;
     }
 
-    final exeMap = {
-      'google chrome': r'C:\Program Files\Google\Chrome\Application\chrome.exe',
-      'chrome': r'C:\Program Files\Google\Chrome\Application\chrome.exe',
-      'microsoft edge': r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
-      'edge': r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
-      'firefox': r'C:\Program Files\Mozilla Firefox\firefox.exe',
-      'mozilla firefox': r'C:\Program Files\Mozilla Firefox\firefox.exe',
-      'brave': r'C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe',
+    final programFiles = Platform.environment['ProgramFiles'] ?? r'C:\Program Files';
+    final programFilesX86 = Platform.environment['ProgramFiles(x86)'] ?? r'C:\Program Files (x86)';
+    final localAppData = Platform.environment['LOCALAPPDATA'] ?? '';
+
+    final candidatesByBrowser = <String, List<String>>{
+      'google chrome': [
+        '$programFiles\\Google\\Chrome\\Application\\chrome.exe',
+        '$programFilesX86\\Google\\Chrome\\Application\\chrome.exe',
+        if (localAppData.isNotEmpty) '$localAppData\\Google\\Chrome\\Application\\chrome.exe',
+      ],
+      'chrome': [
+        '$programFiles\\Google\\Chrome\\Application\\chrome.exe',
+        '$programFilesX86\\Google\\Chrome\\Application\\chrome.exe',
+        if (localAppData.isNotEmpty) '$localAppData\\Google\\Chrome\\Application\\chrome.exe',
+      ],
+      'microsoft edge': [
+        '$programFilesX86\\Microsoft\\Edge\\Application\\msedge.exe',
+        '$programFiles\\Microsoft\\Edge\\Application\\msedge.exe',
+        if (localAppData.isNotEmpty) '$localAppData\\Microsoft\\Edge\\Application\\msedge.exe',
+      ],
+      'edge': [
+        '$programFilesX86\\Microsoft\\Edge\\Application\\msedge.exe',
+        '$programFiles\\Microsoft\\Edge\\Application\\msedge.exe',
+        if (localAppData.isNotEmpty) '$localAppData\\Microsoft\\Edge\\Application\\msedge.exe',
+      ],
+      'firefox': [
+        '$programFiles\\Mozilla Firefox\\firefox.exe',
+        '$programFilesX86\\Mozilla Firefox\\firefox.exe',
+      ],
+      'mozilla firefox': [
+        '$programFiles\\Mozilla Firefox\\firefox.exe',
+        '$programFilesX86\\Mozilla Firefox\\firefox.exe',
+      ],
+      'brave': [
+        '$programFiles\\BraveSoftware\\Brave-Browser\\Application\\brave.exe',
+        '$programFilesX86\\BraveSoftware\\Brave-Browser\\Application\\brave.exe',
+        if (localAppData.isNotEmpty) '$localAppData\\BraveSoftware\\Brave-Browser\\Application\\brave.exe',
+      ],
     };
 
-    final targetExe = exeMap[browser];
-    if (targetExe != null && File(targetExe).existsSync()) {
-      // Passing [url] without --profile-directory opens in the browser's active/last-used profile
-      await Process.start(targetExe, [url], mode: ProcessStartMode.detached);
+    final candidates = candidatesByBrowser[browser];
+    if (candidates != null) {
+      for (final p in candidates) {
+        if (File(p).existsSync()) return p;
+      }
+    }
+    return null;
+  }
+
+  Future<void> _launchBrowserUrl(
+    String url,
+    String browser, {
+    String exeOverride = '',
+    bool forceNewWindow = false,
+  }) async {
+    final targetExe = _resolveBrowserExe(browser, exeOverride: exeOverride);
+    if (targetExe != null) {
+      // Passing [url] without --profile-directory opens in the browser's active/last-used profile.
+      // When no visible browser window exists (e.g. Edge Startup Boost), pass --new-window.
+      final args = forceNewWindow ? ['--new-window', url] : [url];
+      await Process.start(targetExe, args, mode: ProcessStartMode.detached);
       return;
     }
     await Process.start('cmd', ['/c', 'start', '', url], runInShell: false);
+  }
+
+  Future<List<({int hwnd, String proc, String title})>> _getVisibleWindows() async {
+    const script = r'''
+Add-Type -TypeDefinition @"
+using System;
+using System.Text;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Diagnostics;
+
+public class AegisWinEnum {
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+    [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    public static List<object> GetAll() {
+        var list = new List<object>();
+        var procCache = new Dictionary<uint, string>();
+        EnumWindows((hWnd, lParam) => {
+            if (!IsWindowVisible(hWnd)) return true;
+            int len = GetWindowTextLength(hWnd);
+            if (len <= 0) return true;
+            var sb = new StringBuilder(len + 1);
+            GetWindowText(hWnd, sb, sb.Capacity);
+            string title = sb.ToString().Trim();
+            if (string.IsNullOrEmpty(title)) return true;
+            uint pid;
+            GetWindowThreadProcessId(hWnd, out pid);
+            string procName;
+            if (!procCache.TryGetValue(pid, out procName)) {
+                try { procName = Process.GetProcessById((int)pid).ProcessName; }
+                catch { procName = ""; }
+                procCache[pid] = procName;
+            }
+            list.Add(new { hwnd = hWnd.ToInt64(), proc = procName, title = title });
+            return true;
+        }, IntPtr.Zero);
+        return list;
+    }
+}
+"@ -ErrorAction SilentlyContinue
+$items = [AegisWinEnum]::GetAll()
+ConvertTo-Json -InputObject @($items) -Compress
+''';
+    try {
+      final res = await Process.run(
+        'powershell',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+        stdoutEncoding: utf8,
+      ).timeout(const Duration(seconds: 4));
+      if (res.exitCode != 0) return const [];
+      final raw = res.stdout.toString().trim();
+      if (raw.isEmpty) return const [];
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      return decoded
+          .whereType<Map>()
+          .map((m) => (
+                hwnd: (m['hwnd'] as num?)?.toInt() ?? 0,
+                proc: (m['proc'] ?? '').toString(),
+                title: (m['title'] ?? '').toString(),
+              ))
+          .where((w) => w.hwnd != 0 && w.title.isNotEmpty)
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> _focusWindow(int hwnd) async {
+    if (hwnd == 0) return;
+    final script = '''
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class AegisWinFocus {
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+    [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+    public static void Focus(long h) {
+        IntPtr hwnd = new IntPtr(h);
+        if (IsIconic(hwnd)) ShowWindow(hwnd, 9);
+        else ShowWindow(hwnd, 5);
+        IntPtr fg = GetForegroundWindow();
+        uint fgPid;
+        uint fgThread = GetWindowThreadProcessId(fg, out fgPid);
+        uint curThread = GetCurrentThreadId();
+        if (fgThread != 0 && fgThread != curThread) {
+            AttachThreadInput(curThread, fgThread, true);
+            SetForegroundWindow(hwnd);
+            BringWindowToTop(hwnd);
+            AttachThreadInput(curThread, fgThread, false);
+        } else {
+            SetForegroundWindow(hwnd);
+            BringWindowToTop(hwnd);
+        }
+    }
+}
+"@ -ErrorAction SilentlyContinue
+[AegisWinFocus]::Focus($hwnd)
+''';
+    try {
+      await Process.run(
+        'powershell',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+      ).timeout(const Duration(seconds: 3));
+    } catch (_) {}
+  }
+
+  ({int hwnd, String proc, String title})? _findMatchingWebsiteWindow(
+    List<({int hwnd, String proc, String title})> windows,
+    List<String> browserProcs,
+    String url,
+  ) {
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.host.isEmpty) return null;
+
+    var host = uri.host.toLowerCase();
+    if (host.startsWith('www.')) host = host.substring(4);
+
+    const commonSuffixes = {
+      'com', 'org', 'net', 'io', 'co', 'in', 'dev', 'app', 'edu', 'gov', 'uk', 'ai', 'me', 'so', 'gg',
+    };
+    const hostAliases = <String, List<String>>{
+      'mail.google.com': ['gmail', 'mail'],
+      'drive.google.com': ['google drive', 'drive'],
+      'docs.google.com': ['google docs', 'docs'],
+      'sheets.google.com': ['google sheets', 'sheets'],
+      'slides.google.com': ['google slides', 'slides'],
+      'meet.google.com': ['google meet', 'meet'],
+      'calendar.google.com': ['google calendar', 'calendar'],
+      'keep.google.com': ['google keep', 'keep'],
+      'chat.openai.com': ['chatgpt'],
+      'chatgpt.com': ['chatgpt'],
+    };
+
+    final tokens = <String>[
+      host,
+      ...(hostAliases[host] ?? const <String>[]),
+    ];
+    final hostParts = host.split('.').where((p) => p.isNotEmpty && !commonSuffixes.contains(p)).toList();
+    if (hostParts.isNotEmpty && hostParts.first.length >= 3) {
+      tokens.add(hostParts.first);
+    }
+
+    for (final w in windows) {
+      if (!browserProcs.contains(w.proc.toLowerCase())) continue;
+      final titleLower = w.title.toLowerCase();
+      for (final token in tokens) {
+        if (token.contains('.')) {
+          if (titleLower.contains(token)) return w;
+        } else if (RegExp(r'\b' + RegExp.escape(token) + r'\b').hasMatch(titleLower)) {
+          return w;
+        }
+      }
+    }
+    return null;
+  }
+
+  ({int hwnd, String proc, String title})? _findMatchingPathWindow(
+    List<({int hwnd, String proc, String title})> windows,
+    String path, {
+    required bool isDir,
+  }) {
+    final leaf = path.split(RegExp(r'[\\/]')).where((s) => s.isNotEmpty).lastOrNull ?? '';
+    if (leaf.isEmpty) return null;
+    final leafLower = leaf.toLowerCase();
+    final dotIdx = leafLower.lastIndexOf('.');
+    final stemLower = (!isDir && dotIdx > 0) ? leafLower.substring(0, dotIdx) : leafLower;
+
+    for (final w in windows) {
+      final titleLower = w.title.toLowerCase();
+      if (isDir) {
+        if (w.proc.toLowerCase() == 'explorer' &&
+            (titleLower == leafLower || titleLower.contains(leafLower))) {
+          return w;
+        }
+      } else {
+        if (titleLower.contains(leafLower) ||
+            (stemLower.length >= 3 && titleLower.contains(stemLower))) {
+          return w;
+        }
+      }
+    }
+    return null;
+  }
+
+  ({int hwnd, String proc, String title})? _findMatchingAppWindow(
+    List<({int hwnd, String proc, String title})> windows, {
+    required String procStem,
+    required String projectPath,
+    required String appName,
+    required bool isPackaged,
+  }) {
+    final targetLeaf = projectPath.isNotEmpty
+        ? (projectPath.split(RegExp(r'[\\/]')).where((s) => s.isNotEmpty).lastOrNull ?? '').toLowerCase()
+        : '';
+    final dotIdx = targetLeaf.lastIndexOf('.');
+    final targetStem = dotIdx > 0 ? targetLeaf.substring(0, dotIdx) : targetLeaf;
+
+    for (final w in windows) {
+      final wProc = w.proc.toLowerCase();
+      final wTitle = w.title.toLowerCase();
+
+      if (isPackaged) {
+        if (procStem.isNotEmpty && wProc == procStem) return w;
+        if (appName.length >= 3 && wTitle.contains(appName.toLowerCase())) return w;
+        continue;
+      }
+
+      if (procStem.isEmpty || wProc != procStem) continue;
+      if (targetLeaf.isEmpty) {
+        return w;
+      }
+      if (wTitle.contains(targetLeaf) || (targetStem.length >= 3 && wTitle.contains(targetStem))) {
+        return w;
+      }
+    }
+    return null;
   }
 
   Future<bool> _isAnyBrowserRunning(String browser) async {
