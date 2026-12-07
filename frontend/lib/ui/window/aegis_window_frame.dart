@@ -193,74 +193,68 @@ class _AegisDiamondPainter extends CustomPainter {
 }
 
 /// Unified, reusable macOS-style window controls for all Aegis windows.
-/// Renders 12px traffic-light Minimize (amber) and Close (red) dots on the top-right
-/// with group hover revealing dark-ink glyphs simultaneously.
-class AegisWindowControls extends StatefulWidget {
+/// Renders 14px traffic-light Minimize (amber) and Close (red) dots on the top-right;
+/// hovering an individual dot reveals its light-colored glyph (- or x).
+class AegisWindowControls extends StatelessWidget {
   const AegisWindowControls({super.key});
 
   @override
-  State<AegisWindowControls> createState() => _AegisWindowControlsState();
-}
-
-class _AegisWindowControlsState extends State<AegisWindowControls> {
-  bool _groupHovered = false;
-
-  @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      onEnter: (_) => setState(() => _groupHovered = true),
-      onExit: (_) => setState(() => _groupHovered = false),
-      child: Padding(
-        padding: const EdgeInsets.only(right: 14),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _AegisTrafficDot(
-              color: const Color(0xFFFFBD2E),
-              icon: Icons.remove_rounded,
-              showIcon: _groupHovered,
-              tooltip: 'Minimize',
-              onPressed: () => windowManager.minimize(),
-            ),
-            const SizedBox(width: 8),
-            _AegisTrafficDot(
-              color: const Color(0xFFFF5F57),
-              icon: Icons.close_rounded,
-              showIcon: _groupHovered,
-              tooltip: 'Close',
-              onPressed: () => windowManager.close(),
-            ),
-          ],
-        ),
+    return Padding(
+      padding: const EdgeInsets.only(right: 14),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _AegisTrafficDot(
+            color: const Color(0xFFFFBD2E),
+            icon: Icons.remove_rounded,
+            tooltip: 'Minimize',
+            onPressed: () => windowManager.minimize(),
+          ),
+          const SizedBox(width: 8),
+          _AegisTrafficDot(
+            color: const Color(0xFFFF5F57),
+            icon: Icons.close_rounded,
+            tooltip: 'Close',
+            onPressed: () => windowManager.close(),
+          ),
+        ],
       ),
     );
   }
 }
 
-class _AegisTrafficDot extends StatelessWidget {
+class _AegisTrafficDot extends StatefulWidget {
   final Color color;
   final IconData icon;
-  final bool showIcon;
   final String tooltip;
   final VoidCallback onPressed;
 
   const _AegisTrafficDot({
     required this.color,
     required this.icon,
-    required this.showIcon,
     required this.tooltip,
     required this.onPressed,
   });
 
   @override
+  State<_AegisTrafficDot> createState() => _AegisTrafficDotState();
+}
+
+class _AegisTrafficDotState extends State<_AegisTrafficDot> {
+  bool _isHovered = false;
+
+  @override
   Widget build(BuildContext context) {
     return Tooltip(
-      message: tooltip,
+      message: widget.tooltip,
       waitDuration: const Duration(milliseconds: 500),
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _isHovered = true),
+        onExit: (_) => setState(() => _isHovered = false),
         child: GestureDetector(
-          onTap: onPressed,
+          onTap: widget.onPressed,
           behavior: HitTestBehavior.opaque,
           child: SizedBox(
             width: 22,
@@ -270,7 +264,9 @@ class _AegisTrafficDot extends StatelessWidget {
                 width: 14,
                 height: 14,
                 decoration: BoxDecoration(
-                  color: color,
+                  color: _isHovered
+                      ? Color.lerp(widget.color, Colors.white, 0.10)
+                      : widget.color,
                   shape: BoxShape.circle,
                   border: Border.all(
                     color: Colors.black.withValues(alpha: 0.22),
@@ -279,13 +275,13 @@ class _AegisTrafficDot extends StatelessWidget {
                 ),
                 child: Center(
                   child: AnimatedOpacity(
-                    opacity: showIcon ? 1.0 : 0.0,
+                    opacity: _isHovered ? 1.0 : 0.0,
                     duration: const Duration(milliseconds: 120),
                     curve: Curves.easeOutCubic,
                     child: Icon(
-                      icon,
-                      size: 10,
-                      color: const Color(0xCC0B1220),
+                      widget.icon,
+                      size: 10.5,
+                      color: const Color(0xFFF8FAFC),
                     ),
                   ),
                 ),
