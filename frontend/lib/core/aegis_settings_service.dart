@@ -19,6 +19,7 @@ class AegisSettingsService extends ChangeNotifier with TrayListener {
   bool _keepInTray = true;
   bool _isTrayInitialized = false;
   bool _isWakePromptActive = false;
+  bool _dismissedThisSession = false;
 
   VoidCallback? onOpenLauncher;
   VoidCallback? onOpenSettings;
@@ -30,7 +31,8 @@ class AegisSettingsService extends ChangeNotifier with TrayListener {
   bool get isWakePromptActive => _isWakePromptActive;
 
   bool get shouldShowPermissionPrompt =>
-      _startupPromptState == 'unasked' || _startupPromptState == 'later';
+      !_dismissedThisSession &&
+      (_startupPromptState == 'unasked' || _startupPromptState == 'later');
 
   File get _settingsFile {
     final appData = Platform.environment['APPDATA'] ??
@@ -92,6 +94,7 @@ class AegisSettingsService extends ChangeNotifier with TrayListener {
       _startupPromptState = 'never_ask';
     } else {
       _startupPromptState = 'later';
+      _dismissedThisSession = true;
     }
     await _saveSettings();
     notifyListeners();

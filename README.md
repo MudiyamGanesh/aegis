@@ -13,9 +13,11 @@
 
 Traditional startup scripts launch duplicate windows and abort on the first error. Aegis treats your local machine as **declared state**:
 
-- **No Duplicate Launches:** Inspects live OS processes (PID + creation time) and visible window titles before starting an application or opening a browser tab.
-- **Dependency-Aware Failure Isolation:** If one resource fails, only its direct dependents are skipped—all independent tools continue launching cleanly.
-- **Compact Execution Overlay:** When launching a workspace, Aegis transitions to a `380×340` semi-transparent, always-on-top overlay docked at the bottom-right so you can watch applications open behind it.
+- **No Duplicate Launches (Window Focusing):** Enumerates visible top-level Windows (`EnumWindows`) before launching—if an app, project folder, file, or website is already open, Aegis focuses its existing window instead of opening duplicates.
+- **PC Health Monitoring & Safety Gating:** Before starting any new process, reads live physical RAM (`GlobalMemoryStatusEx`) and smoothed CPU load (`GetSystemTimes` over 600 ms with 500 ms high-load confirmation), estimates memory impact, and pauses with **Run anyway / Skip / Stop** if projected free RAM `< 800 MB` or sustained CPU `>= 95%`.
+- **Transparent Step-Timeline Overlay:** Transitions to a borderless `380×340` transparent overlay docked at the bottom-right showing live step progress, PC health telemetry, and a post-execution prompt.
+- **Windows System Tray & Wake-Up Prompt:** Runs quietly in the Windows System Tray and optionally wakes on PC startup and unlock (`WTS_SESSION_UNLOCK`) with a compact *"Do you have work with me?"* prompt.
+- **Strict Context Eligibility & Recency Ordering:** Filters launch contexts per app type (`Application Only`, `Website`, `Folder`, `File`, `File / Folder`) and keeps pinned workspaces at the top followed by most recently used.
 
 ---
 
@@ -41,30 +43,21 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    subgraph Client["Aegis Desktop Client (Flutter / Windows)"]
-        UI["Launcher · Builder · Execution Overlay · Diagnostics"]
-        WSClient["WebSocket + REST Client"]
+    subgraph App["Aegis Desktop Application (Single-Process Flutter / Windows)"]
+        UI["Launcher · Single-Column Editor · Transparent Timeline Overlay · Settings"]
+        Tray["System Tray & Startup/Unlock Wake-Up (tray_manager + WTS_SESSION_UNLOCK)"]
+        Engine["AegisNativeEngine (YAML Storage · App Discovery · Health Gate · Window Focus)"]
     end
 
-    subgraph Backend["Orchestration Engine (Python / FastAPI)"]
-        API["REST & WebSocket API (/workspaces, /registry, /health, /diagnostics)"]
-        Resolver["Intent Resolver & Dependency Planner"]
-        Orch["Execution Orchestrator (Detect → Reconcile → Verify)"]
-        Storage["YAML Workspace Persistence"]
+    subgraph Windows["Windows OS APIs (kernel32 · user32 · Wtsapi32)"]
+        WinMem["GlobalMemoryStatusEx & GetSystemTimes (RAM / CPU Telemetry)"]
+        WinEnum["EnumWindows & SetForegroundWindow (Idempotent Focus)"]
+        Launch["Process.start / Browser Active Profile / Shell Apps"]
     end
 
-    subgraph Providers["Host Providers (Windows OS)"]
-        App["Generic & Packaged Apps"]
-        Browser["Browsers (Chrome, Edge, Firefox, Brave)"]
-        Cmd["Console Commands & VirtualBox VMs"]
-        Files["Local Files & Folders"]
-    end
-
-    UI --> WSClient
-    WSClient <--> API
-    API --> Resolver --> Orch
-    API <--> Storage
-    Orch --> App & Browser & Cmd & Files
+    UI --> Engine
+    Tray --> UI
+    Engine --> WinMem & WinEnum & Launch
 ```
 
 ---
@@ -74,21 +67,27 @@ flowchart TB
 ```mermaid
 sequenceDiagram
     participant User
-    participant Flutter as Aegis UI (380x340 Overlay)
-    participant API as FastAPI Backend
-    participant Orch as Orchestrator & Providers
+    participant UI as Transparent Timeline Overlay
+    participant Engine as AegisNativeEngine
+    participant Win as Windows OS
 
-    User->>Flutter: Click Launch Workspace
-    Flutter->>Flutter: Switch to translucent Execution Overlay
-    Flutter->>API: Connect WebSocket /workspaces/{id}/events
-    Flutter->>API: POST /workspaces/{id}/execute
-    API->>Orch: Resolve intents & build execution plan
+    User->>UI: Click Launch Workspace
     loop For each resource step
-        Orch-->>Flutter: RESOURCE_DETECTING / EXECUTING / VERIFYING
-        Orch->>Orch: Launch & verify state
-        Orch-->>Flutter: RESOURCE_READY or RESOURCE_FAILED
+        Engine->>Win: EnumWindows (check if already open)
+        alt Already open
+            Engine->>Win: Focus existing window
+            Engine-->>UI: Step completed (focused)
+        else Needs fresh launch
+            Engine->>Win: GlobalMemoryStatusEx + GetSystemTimes (600ms)
+            Engine-->>UI: Emit RAM, CPU% & projected impact
+            opt Low RAM (<800MB projected) or CPU >=95%
+                Engine-->>UI: Pause for user (Run anyway / Skip / Stop)
+            end
+            Engine->>Win: Launch & verify process/window
+            Engine-->>UI: Step completed or failed
+        end
     end
-    Orch-->>Flutter: WORKSPACE_READY / WORKSPACE_FAILED
+    UI-->>User: "Do you still want Aegis to open/edit workspace?"
 ```
 
 ---
@@ -154,35 +153,18 @@ git clone https://github.com/MudiyamGanesh/aegis.git
 cd aegis
 ```
 
-### 2. Run the Backend
-```bash
-cd backend
-python -m venv venv
-venv\Scripts\activate
-pip install -r requirements.txt
-python main.py
-```
-The API listens on `http://127.0.0.1:8000` (`GET /health`, `GET /diagnostics`).
-
-### 3. Run the Flutter Desktop Client
+### 2. Run the Flutter Desktop Application
 ```bash
 cd frontend
 flutter pub get
 flutter run -d windows
 ```
 
-### 4. Run Tests
+### 3. Build Release & Static Analysis
 ```bash
-# Backend unit & integration tests
-cd backend
-python -m pytest -v
-
-# Self-contained category verification suite
-python run_category_tests.py
-
-# Frontend static analysis
-cd ../frontend
-flutter analyze
+cd frontend
+flutter analyze --no-fatal-infos
+flutter build windows --release
 ```
 
 ---
