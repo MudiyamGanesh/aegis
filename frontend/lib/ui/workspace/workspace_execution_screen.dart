@@ -185,7 +185,7 @@ class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen>
           final reason = (data['reason'] ?? '').toString();
           final health = freeMb > 0
               ? '${(freeMb / 1024).toStringAsFixed(1)} GB free · $cpu% CPU'
-              : '$cpu% CPU';
+              : 'Telemetry unavailable';
           step.subtitle = reason.isNotEmpty ? '$reason · $health' : health;
           break;
         case 'RESOURCE_EXECUTING':

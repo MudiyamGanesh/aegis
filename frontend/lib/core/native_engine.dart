@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
 
+import 'package:ffi/ffi.dart';
+import 'package:win32/win32.dart';
 import 'package:yaml/yaml.dart';
 
 import '../ui/workspace/models/workspace_models.dart';
@@ -793,35 +796,70 @@ class AegisNativeEngine {
     };
   }
 
-  Future<Map<String, dynamic>> _checkPcHealthForResource(Map<String, dynamic> res) async {
-    int freeRamMb = 0;
-    int totalRamMb = 0;
-    int cpuPercent = 0;
-
+  Future<({int freeRamMb, int totalRamMb, int cpuPercent, bool ok})> _readWindowsTelemetry() async {
     try {
-      const psScript = r'''
-$os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
-$cpu = (Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Measure-Object -Property LoadPercentage -Average).Average
-if ($os) {
-  $freeMb = [math]::Round($os.FreePhysicalMemory / 1024)
-  $totalMb = [math]::Round($os.TotalVisibleMemorySize / 1024)
-  $cpuVal = if ($null -ne $cpu) { [math]::Round($cpu) } else { 0 }
-  "$freeMb|$totalMb|$cpuVal"
-}
-''';
-      final result = await Process.run(
-        'powershell',
-        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-        stdoutEncoding: utf8,
-      ).timeout(const Duration(seconds: 2));
-      final line = result.stdout.toString().trim();
-      final parts = line.split('|');
-      if (parts.length == 3) {
-        freeRamMb = int.tryParse(parts[0].trim()) ?? 0;
-        totalRamMb = int.tryParse(parts[1].trim()) ?? 0;
-        cpuPercent = int.tryParse(parts[2].trim()) ?? 0;
+      // 1. Read exact physical memory via GlobalMemoryStatusEx (< 1 ms)
+      final mem = calloc<MEMORYSTATUSEX>();
+      int freeRamMb = 0;
+      int totalRamMb = 0;
+      try {
+        mem.ref.dwLength = sizeOf<MEMORYSTATUSEX>();
+        if (GlobalMemoryStatusEx(mem) != 0) {
+          freeRamMb = mem.ref.ullAvailPhys ~/ (1024 * 1024);
+          totalRamMb = mem.ref.ullTotalPhys ~/ (1024 * 1024);
+        }
+      } finally {
+        calloc.free(mem);
       }
-    } catch (_) {}
+
+      // 2. Sample real-time CPU usage via GetSystemTimes over 150 ms
+      int fileTimeToInt(FILETIME ft) => (ft.dwHighDateTime << 32) | (ft.dwLowDateTime & 0xFFFFFFFF);
+
+      int cpuPercent = 0;
+      final idle1 = calloc<FILETIME>();
+      final kernel1 = calloc<FILETIME>();
+      final user1 = calloc<FILETIME>();
+      final idle2 = calloc<FILETIME>();
+      final kernel2 = calloc<FILETIME>();
+      final user2 = calloc<FILETIME>();
+      try {
+        final ok1 = GetSystemTimes(idle1, kernel1, user1) != 0;
+        await Future.delayed(const Duration(milliseconds: 150));
+        final ok2 = GetSystemTimes(idle2, kernel2, user2) != 0;
+        if (ok1 && ok2) {
+          final dIdle = fileTimeToInt(idle2.ref) - fileTimeToInt(idle1.ref);
+          final dKernel = fileTimeToInt(kernel2.ref) - fileTimeToInt(kernel1.ref);
+          final dUser = fileTimeToInt(user2.ref) - fileTimeToInt(user1.ref);
+          final dTotal = dKernel + dUser;
+          if (dTotal > 0) {
+            cpuPercent = (((dTotal - dIdle) * 100) / dTotal).round().clamp(0, 100);
+          }
+        }
+      } finally {
+        calloc.free(idle1);
+        calloc.free(kernel1);
+        calloc.free(user1);
+        calloc.free(idle2);
+        calloc.free(kernel2);
+        calloc.free(user2);
+      }
+
+      return (
+        freeRamMb: freeRamMb,
+        totalRamMb: totalRamMb,
+        cpuPercent: cpuPercent,
+        ok: totalRamMb > 0,
+      );
+    } catch (_) {
+      return (freeRamMb: 0, totalRamMb: 0, cpuPercent: 0, ok: false);
+    }
+  }
+
+  Future<Map<String, dynamic>> _checkPcHealthForResource(Map<String, dynamic> res) async {
+    final tel = await _readWindowsTelemetry();
+    final freeRamMb = tel.freeRamMb;
+    final totalRamMb = tel.totalRamMb;
+    final cpuPercent = tel.cpuPercent;
 
     final name = (res['name'] ?? '').toString().toLowerCase();
     final resType = (res['resource_type'] ?? '').toString().toLowerCase();
