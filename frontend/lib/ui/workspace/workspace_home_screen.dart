@@ -394,13 +394,16 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
           ),
         ),
         Expanded(
-          child: ListView.separated(
-            padding: const EdgeInsets.only(bottom: 64),
-            itemCount: _workspaces.length,
-            separatorBuilder: (context, index) => const Divider(indent: 20, endIndent: 20),
-            itemBuilder: (context, index) {
-              return _buildWorkspaceRow(_workspaces[index]);
-            },
+          child: ScrollConfiguration(
+            behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+            child: ListView.separated(
+              padding: const EdgeInsets.only(bottom: 64),
+              itemCount: _workspaces.length,
+              separatorBuilder: (context, index) => const Divider(indent: 20, endIndent: 20),
+              itemBuilder: (context, index) {
+                return _buildWorkspaceRow(_workspaces[index]);
+              },
+            ),
           ),
         ),
       ],
