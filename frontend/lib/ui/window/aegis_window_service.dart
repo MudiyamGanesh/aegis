@@ -25,6 +25,8 @@ class AegisWindowService extends ChangeNotifier with WindowListener {
 
   static const Size launcherSize = Size(380, 360);
   static const Size launcherMinSize = Size(360, 320);
+  static const Size managementSize = Size(820, 640);
+  static const Size managementMinSize = Size(680, 520);
   static const Size executionSize = Size(380, 340);
 
   AegisWindowMode _currentMode = AegisWindowMode.launcher;
@@ -67,18 +69,21 @@ class AegisWindowService extends ChangeNotifier with WindowListener {
     notifyListeners();
   }
 
-  /// Transition OS window to Management Mode (maximized, resizable, not always-on-top).
+  /// Transition OS window to Management Mode (compact 820x640 centered floating window).
   Future<void> toManagementMode() async {
     if (_isTransitioning) return;
     _isTransitioning = true;
     notifyListeners();
 
     try {
+      await windowManager.unmaximize();
       await windowManager.setOpacity(1.0);
       await windowManager.setAlwaysOnTop(false);
+      await windowManager.setMinimumSize(managementMinSize);
       await windowManager.setResizable(true);
-      await windowManager.maximize();
-      _isMaximized = true;
+      await windowManager.setSize(managementSize);
+      await windowManager.center();
+      _isMaximized = false;
       _currentMode = AegisWindowMode.management;
     } catch (e) {
       debugPrint('[AegisWindowService] toManagementMode error: $e');
@@ -88,7 +93,7 @@ class AegisWindowService extends ChangeNotifier with WindowListener {
     }
   }
 
-  /// Transition OS window to Launcher Mode (450x360, non-resizable, always-on-top).
+  /// Transition OS window to Launcher Mode (380x360, non-resizable, always-on-top).
   Future<void> toLauncherMode() async {
     if (_isTransitioning) return;
     _isTransitioning = true;
@@ -97,6 +102,7 @@ class AegisWindowService extends ChangeNotifier with WindowListener {
     try {
       await windowManager.unmaximize();
       await windowManager.setOpacity(1.0);
+      await windowManager.setMinimumSize(launcherMinSize);
       await windowManager.setSize(launcherSize);
       await windowManager.center();
       await windowManager.setResizable(false);

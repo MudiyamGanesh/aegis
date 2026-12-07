@@ -193,8 +193,8 @@ class _AegisDiamondPainter extends CustomPainter {
 }
 
 /// Unified, reusable macOS-style window controls for all Aegis windows.
-/// Renders 14px traffic-light Minimize (amber) and Close (red) dots on the top-right;
-/// hovering an individual dot reveals its light-colored glyph (- or x).
+/// Renders 14px traffic-light Minimize (amber) and Close (red) dots on the top-right
+/// with subtle gradient/rim texture, per-button hover, and centered vector glyphs.
 class AegisWindowControls extends StatelessWidget {
   const AegisWindowControls({super.key});
 
@@ -206,16 +206,18 @@ class AegisWindowControls extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           _AegisTrafficDot(
-            color: const Color(0xFFFFBD2E),
-            icon: Icons.remove_rounded,
-            tooltip: 'Minimize',
+            topColor: const Color(0xFFFFD04F),
+            bottomColor: const Color(0xFFFEBC2E),
+            glyphColor: const Color(0xFF7A4B00),
+            isClose: false,
             onPressed: () => windowManager.minimize(),
           ),
           const SizedBox(width: 8),
           _AegisTrafficDot(
-            color: const Color(0xFFFF5F57),
-            icon: Icons.close_rounded,
-            tooltip: 'Close',
+            topColor: const Color(0xFFFF736B),
+            bottomColor: const Color(0xFFFF5F57),
+            glyphColor: const Color(0xFF6E0B06),
+            isClose: true,
             onPressed: () => windowManager.close(),
           ),
         ],
@@ -225,15 +227,17 @@ class AegisWindowControls extends StatelessWidget {
 }
 
 class _AegisTrafficDot extends StatefulWidget {
-  final Color color;
-  final IconData icon;
-  final String tooltip;
+  final Color topColor;
+  final Color bottomColor;
+  final Color glyphColor;
+  final bool isClose;
   final VoidCallback onPressed;
 
   const _AegisTrafficDot({
-    required this.color,
-    required this.icon,
-    required this.tooltip,
+    required this.topColor,
+    required this.bottomColor,
+    required this.glyphColor,
+    required this.isClose,
     required this.onPressed,
   });
 
@@ -246,45 +250,75 @@ class _AegisTrafficDotState extends State<_AegisTrafficDot> {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: widget.tooltip,
-      waitDuration: const Duration(milliseconds: 500),
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _isHovered = true),
-        onExit: (_) => setState(() => _isHovered = false),
-        child: GestureDetector(
-          onTap: widget.onPressed,
-          behavior: HitTestBehavior.opaque,
-          child: SizedBox(
-            width: 22,
-            height: 24,
-            child: Center(
-              child: Container(
-                width: 14,
-                height: 14,
-                decoration: BoxDecoration(
-                  color: _isHovered
-                      ? Color.lerp(widget.color, Colors.white, 0.10)
-                      : widget.color,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: Colors.black.withValues(alpha: 0.22),
-                    width: 0.5,
-                  ),
+    final top = _isHovered
+        ? Color.lerp(widget.topColor, Colors.white, 0.08)!
+        : widget.topColor;
+    final bottom = _isHovered
+        ? Color.lerp(widget.bottomColor, Colors.black, 0.06)!
+        : widget.bottomColor;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _isHovered = true),
+      onExit: (_) => setState(() => _isHovered = false),
+      child: GestureDetector(
+        onTap: widget.onPressed,
+        behavior: HitTestBehavior.opaque,
+        child: SizedBox(
+          width: 22,
+          height: 24,
+          child: Center(
+            child: Container(
+              width: 14,
+              height: 14,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [top, bottom],
                 ),
-                child: Center(
-                  child: AnimatedOpacity(
-                    opacity: _isHovered ? 1.0 : 0.0,
-                    duration: const Duration(milliseconds: 120),
-                    curve: Curves.easeOutCubic,
-                    child: Icon(
-                      widget.icon,
-                      size: 10.5,
-                      color: const Color(0xFFF8FAFC),
+                border: Border.all(
+                  color: Colors.black.withValues(alpha: 0.28),
+                  width: 0.5,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.28),
+                    blurRadius: 2,
+                    offset: const Offset(0, 1),
+                  ),
+                ],
+              ),
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  // Subtle top inner specular highlight for tactile glass feel
+                  Positioned(
+                    top: 1,
+                    left: 2.5,
+                    right: 2.5,
+                    child: Container(
+                      height: 2,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(2),
+                        color: Colors.white.withValues(alpha: 0.22),
+                      ),
                     ),
                   ),
-                ),
+                  AnimatedOpacity(
+                    opacity: _isHovered ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 110),
+                    curve: Curves.easeOutCubic,
+                    child: CustomPaint(
+                      size: const Size.square(14),
+                      painter: _TrafficGlyphPainter(
+                        color: widget.glyphColor,
+                        isClose: widget.isClose,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -292,4 +326,39 @@ class _AegisTrafficDotState extends State<_AegisTrafficDot> {
       ),
     );
   }
+}
+
+class _TrafficGlyphPainter extends CustomPainter {
+  final Color color;
+  final bool isClose;
+
+  const _TrafficGlyphPainter({
+    required this.color,
+    required this.isClose,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round;
+
+    final cx = size.width / 2;
+    final cy = size.height / 2;
+
+    if (isClose) {
+      const r = 2.6;
+      canvas.drawLine(Offset(cx - r, cy - r), Offset(cx + r, cy + r), paint);
+      canvas.drawLine(Offset(cx + r, cy - r), Offset(cx - r, cy + r), paint);
+    } else {
+      const r = 3.2;
+      canvas.drawLine(Offset(cx - r, cy), Offset(cx + r, cy), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _TrafficGlyphPainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.isClose != isClose;
 }
