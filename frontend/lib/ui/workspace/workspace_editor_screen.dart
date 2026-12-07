@@ -1490,20 +1490,23 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
             ),
           ),
           const SizedBox(height: 16),
+          const Text(
+            'Name',
+            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: AegisTheme.textSecondary),
+          ),
+          const SizedBox(height: 6),
           TextFormField(
             controller: _nameController,
             style: const TextStyle(color: AegisTheme.textPrimary, fontSize: 13),
             decoration: InputDecoration(
-              labelText: 'Workspace name',
               hintText: 'e.g., Daily Engineering',
-              labelStyle: const TextStyle(color: AegisTheme.textSecondary, fontSize: 12),
               hintStyle: const TextStyle(color: Colors.white24, fontSize: 12),
               filled: true,
               fillColor: AegisTheme.surface,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(6),
-                borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
+                borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(6),
@@ -1525,22 +1528,24 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
               return null;
             },
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
+          const Text(
+            'Description (optional)',
+            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: AegisTheme.textSecondary),
+          ),
+          const SizedBox(height: 6),
           TextFormField(
             controller: _descriptionController,
             style: const TextStyle(color: AegisTheme.textPrimary, fontSize: 13),
             decoration: InputDecoration(
-              labelText: 'Description (optional)',
               hintText: 'Briefly describe this workspace...',
-              alignLabelWithHint: true,
-              labelStyle: const TextStyle(color: AegisTheme.textSecondary, fontSize: 12),
               hintStyle: const TextStyle(color: Colors.white24, fontSize: 12),
               filled: true,
               fillColor: AegisTheme.surface,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(6),
-                borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
+                borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(6),
@@ -2579,327 +2584,212 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
   }
 
   // ---------------------------------------------------------------------------
-  // Area 4: Execution Flow (Dependency & Execution Tree Visualization)
+  // Area 4: Execution Flow (Flat Vertical Timeline)
   // ---------------------------------------------------------------------------
   Widget _buildExecutionFlowArea() {
     final hasResources = _resources.isNotEmpty;
-    bool anyResourceHasIssues = false;
-    for (final res in _resources) {
-      if (_validateResourcePreExecution(res).isNotEmpty) {
-        anyResourceHasIssues = true;
-        break;
-      }
-    }
+    final warningCount = _resources.where((r) => _validateResourcePreExecution(r).isNotEmpty).length;
+    final anyResourceHasIssues = warningCount > 0;
 
-    return Container(
-      padding: const EdgeInsets.all(20.0),
-      decoration: BoxDecoration(
-        color: AegisTheme.surface,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.white10),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Flat summary header (no outer card)
+        Container(
+          padding: const EdgeInsets.only(bottom: 14),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(color: Colors.white.withValues(alpha: 0.06)),
+            ),
+          ),
+          child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Row(
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.account_tree_outlined, size: 16, color: AegisTheme.aegisBlue),
-                  SizedBox(width: 8),
-                  Text(
-                    'EXECUTION FLOW',
+                  const Text(
+                    'Execution sequence',
                     style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 1.2,
-                      color: AegisTheme.textSecondary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AegisTheme.textPrimary,
                     ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    hasResources
+                        ? '${_resources.length} sequential stage${_resources.length == 1 ? '' : 's'}'
+                        : 'No stages configured',
+                    style: const TextStyle(fontSize: 11.5, color: AegisTheme.textSecondary),
                   ),
                 ],
               ),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
                   color: anyResourceHasIssues
-                      ? Colors.amberAccent.withValues(alpha: 0.15)
-                      : (hasResources
-                          ? Colors.greenAccent.withValues(alpha: 0.15)
-                          : AegisTheme.background),
-                  borderRadius: BorderRadius.circular(10),
+                      ? AegisTheme.aegisBlue.withValues(alpha: 0.14)
+                      : AegisTheme.surface,
+                  borderRadius: BorderRadius.circular(4),
                   border: Border.all(
                     color: anyResourceHasIssues
-                        ? Colors.amberAccent.withValues(alpha: 0.5)
-                        : (hasResources ? Colors.greenAccent.withValues(alpha: 0.5) : Colors.white10),
+                        ? AegisTheme.aegisBlue.withValues(alpha: 0.35)
+                        : Colors.white.withValues(alpha: 0.08),
                   ),
                 ),
                 child: Text(
                   anyResourceHasIssues
-                      ? 'Pre-Execution Warnings'
-                      : (hasResources ? 'Execution Tree Ready' : 'Empty Flow'),
+                      ? '$warningCount warning${warningCount == 1 ? '' : 's'}'
+                      : (hasResources ? 'Ready' : 'Empty'),
                   style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                    color: anyResourceHasIssues
-                        ? Colors.amberAccent
-                        : (hasResources ? Colors.greenAccent : AegisTheme.textSecondary),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: anyResourceHasIssues ? AegisTheme.aegisBlue : AegisTheme.textPrimary,
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 6),
-          const Text(
-            'Structural execution tree representing stage sequencing, dependencies, and configuration validation.',
-            style: TextStyle(fontSize: 11, color: AegisTheme.textSecondary),
-          ),
-          const SizedBox(height: 16),
+        ),
+        const SizedBox(height: 16),
 
-          if (!hasResources)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(vertical: 28.0, horizontal: 16.0),
-              decoration: BoxDecoration(
-                color: AegisTheme.background.withValues(alpha: 0.3),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Colors.white10),
+        if (!hasResources)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 32.0),
+            child: Center(
+              child: Text(
+                'Add resources to preview the sequential launch flow.',
+                style: TextStyle(fontSize: 12, color: AegisTheme.textSecondary),
               ),
-              child: const Center(
-                child: Text(
-                  'Execution sequence will be displayed here once resources are added.',
-                  style: TextStyle(fontSize: 12, color: AegisTheme.textSecondary),
-                ),
-              ),
-            )
-          else ...[
-            // Root Workspace Node in Tree
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 10.0),
-              decoration: BoxDecoration(
-                color: AegisTheme.background,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: AegisTheme.aegisBlue.withValues(alpha: 0.4)),
-              ),
+            ),
+          )
+        else
+          ...List.generate(_resources.length, (index) {
+            final res = _resources[index];
+            final issues = _validateResourcePreExecution(res);
+            final hasIssues = issues.isNotEmpty;
+            final isLast = index == _resources.length - 1;
+
+            return IntrinsicHeight(
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Icon(Icons.hub, size: 16, color: AegisTheme.aegisBlue),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      _nameController.text.trim().isNotEmpty
-                          ? 'Workspace Root: ${_nameController.text.trim()}'
-                          : 'Workspace Root (Execution Pipeline)',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: AegisTheme.textPrimary,
-                      ),
-                      overflow: TextOverflow.ellipsis,
+                  // Left vertical step-rail
+                  SizedBox(
+                    width: 28,
+                    child: Column(
+                      children: [
+                        Container(
+                          width: 22,
+                          height: 22,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: hasIssues
+                                ? AegisTheme.aegisBlue.withValues(alpha: 0.16)
+                                : AegisTheme.surface,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: hasIssues
+                                  ? AegisTheme.aegisBlue
+                                  : Colors.white.withValues(alpha: 0.12),
+                            ),
+                          ),
+                          child: Text(
+                            '${index + 1}',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: hasIssues ? AegisTheme.aegisBlue : AegisTheme.textPrimary,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ),
+                        if (!isLast)
+                          Expanded(
+                            child: Container(
+                              width: 1,
+                              color: Colors.white.withValues(alpha: 0.08),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: AegisTheme.aegisBlue.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      '${_resources.length} Stages',
-                      style: const TextStyle(color: AegisTheme.aegisBlue, fontSize: 10, fontWeight: FontWeight.w500),
+                  const SizedBox(width: 12),
+
+                  // Right stage row (hairline separated, no card border)
+                  Expanded(
+                    child: Container(
+                      padding: EdgeInsets.only(bottom: isLast ? 4 : 16),
+                      margin: EdgeInsets.only(bottom: isLast ? 0 : 12),
+                      decoration: BoxDecoration(
+                        border: isLast
+                            ? null
+                            : Border(
+                                bottom: BorderSide(color: Colors.white.withValues(alpha: 0.05)),
+                              ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                _getResourceIcon(res),
+                                size: 15,
+                                color: AegisTheme.aegisBlue,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  res.name,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                    color: AegisTheme.textPrimary,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                hasIssues ? 'Warning' : 'Ready',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w500,
+                                  color: hasIssues ? AegisTheme.aegisBlue : AegisTheme.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            _getContextSummary(res),
+                            style: GoogleFonts.ibmPlexMono(
+                              fontSize: 11,
+                              color: AegisTheme.textSecondary,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          if (hasIssues) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              issues.join('; '),
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: AegisTheme.aegisBlue,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
                   ),
                 ],
               ),
-            ),
-            const SizedBox(height: 8),
-
-            // Execution Stage Nodes (Tree Hierarchy)
-            ...List.generate(_resources.length, (index) {
-              final res = _resources[index];
-              final issues = _validateResourcePreExecution(res);
-              final hasIssues = issues.isNotEmpty;
-              final isLast = index == _resources.length - 1;
-
-              return Padding(
-                padding: const EdgeInsets.only(left: 8.0, bottom: 8.0),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Visual Tree Connector Line
-                    Padding(
-                      padding: const EdgeInsets.only(top: 10.0, right: 8.0),
-                      child: Text(
-                        isLast ? '└──' : '├──',
-                        style: GoogleFonts.firaCode(
-                          color: AegisTheme.aegisBlue.withValues(alpha: 0.6),
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-
-                    // Stage Node Card
-                    Expanded(
-                      child: Container(
-                        padding: const EdgeInsets.all(12.0),
-                        decoration: BoxDecoration(
-                          color: AegisTheme.background,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: hasIssues ? Colors.amberAccent.withValues(alpha: 0.4) : Colors.white10,
-                          ),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            // Node Header: Stage & Status
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Row(
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: AegisTheme.aegisBlue.withValues(alpha: 0.2),
-                                        borderRadius: BorderRadius.circular(4),
-                                      ),
-                                      child: Text(
-                                        'Stage ${index + 1}',
-                                        style: const TextStyle(
-                                          color: AegisTheme.aegisBlue,
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      res.name,
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                        color: AegisTheme.textPrimary,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                Row(
-                                  children: [
-                                    Icon(
-                                      hasIssues ? Icons.warning_amber_rounded : Icons.check_circle_outline,
-                                      size: 13,
-                                      color: hasIssues ? Colors.amberAccent : Colors.greenAccent,
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      hasIssues ? 'Validation Issue' : 'Ready',
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w500,
-                                        color: hasIssues ? Colors.amberAccent : Colors.greenAccent,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-
-                            // Tree Sub-Branches (Context, Action, Dependency)
-                            Padding(
-                              padding: const EdgeInsets.only(left: 4.0),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Text(
-                                        '├─ Context: ',
-                                        style: GoogleFonts.firaCode(fontSize: 11, color: AegisTheme.textSecondary),
-                                      ),
-                                      Expanded(
-                                        child: Text(
-                                          _getContextSummary(res),
-                                          style: const TextStyle(fontSize: 11, color: AegisTheme.textPrimary),
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Row(
-                                    children: [
-                                      Text(
-                                        '├─ Dependency: ',
-                                        style: GoogleFonts.firaCode(fontSize: 11, color: AegisTheme.textSecondary),
-                                      ),
-                                      Expanded(
-                                        child: Text(
-                                          index == 0 ? 'None (Initial Stage)' : 'Depends on Stage $index (${_resources[index - 1].name})',
-                                          style: const TextStyle(fontSize: 11, color: AegisTheme.textSecondary),
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Row(
-                                    children: [
-                                      Text(
-                                        '└─ Planning: ',
-                                        style: GoogleFonts.firaCode(fontSize: 11, color: AegisTheme.textSecondary),
-                                      ),
-                                      const Expanded(
-                                        child: Text(
-                                          'Context-Aware Launch & Reconciliation',
-                                          style: TextStyle(fontSize: 11, color: AegisTheme.textSecondary),
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-
-                            // Pre-execution issue warnings
-                            if (hasIssues) ...[
-                              const SizedBox(height: 8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: Colors.amberAccent.withValues(alpha: 0.1),
-                                  borderRadius: BorderRadius.circular(4),
-                                  border: Border.all(color: Colors.amberAccent.withValues(alpha: 0.3)),
-                                ),
-                                child: Row(
-                                  children: [
-                                    const Icon(Icons.info_outline, size: 12, color: Colors.amberAccent),
-                                    const SizedBox(width: 6),
-                                    Expanded(
-                                      child: Text(
-                                        'Notice: ${issues.join("; ")}',
-                                        style: const TextStyle(color: Colors.amberAccent, fontSize: 10),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            }),
-          ],
-        ],
-      ),
+            );
+          }),
+      ],
     );
   }
 }
