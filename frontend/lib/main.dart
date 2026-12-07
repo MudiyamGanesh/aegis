@@ -2,21 +2,26 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'core/aegis_settings_service.dart';
 import 'core/theme.dart';
 import 'ui/workspace/workspace_home_screen.dart';
 
-void main() async {
+void main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  final isWakePrompt = args.contains('--wake-prompt');
 
   // Initialize window manager
   await windowManager.ensureInitialized();
+  await AegisSettingsService.instance.init(startInWakePrompt: isWakePrompt);
 
-  WindowOptions windowOptions = const WindowOptions(
-    size: Size(380, 360),
-    minimumSize: Size(360, 320),
+  final initialSize = isWakePrompt ? const Size(320, 150) : const Size(380, 360);
+
+  WindowOptions windowOptions = WindowOptions(
+    size: initialSize,
+    minimumSize: isWakePrompt ? const Size(300, 140) : const Size(360, 320),
     center: true,
     backgroundColor: Colors.transparent,
-    skipTaskbar: false,
+    skipTaskbar: isWakePrompt,
     alwaysOnTop: true,
     titleBarStyle: TitleBarStyle.hidden,
     title: 'Aegis',

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../../core/aegis_settings_service.dart';
 import '../../core/theme.dart';
 import 'aegis_window_service.dart';
 
@@ -222,7 +223,14 @@ class AegisWindowControls extends StatelessWidget {
             bottomColor: const Color(0xFFFF5F57),
             glyphColor: const Color(0xFF6E0B06),
             isClose: true,
-            onPressed: () => windowManager.close(),
+            onPressed: () {
+              final settings = AegisSettingsService.instance;
+              if (settings.keepInTray) {
+                settings.hideToTray();
+              } else {
+                settings.exitApp();
+              }
+            },
           ),
         ],
       ),

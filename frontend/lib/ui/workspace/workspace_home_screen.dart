@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:window_manager/window_manager.dart';
 
+import '../../core/aegis_settings_service.dart';
 import '../../core/theme.dart';
 import 'models/workspace_models.dart';
 import 'repository/workspace_repository.dart';
@@ -21,11 +23,30 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
   List<Workspace> _workspaces = [];
   bool _isLoading = true;
   bool _hasError = false;
+  bool _showSettings = false;
   String _loadingLabel = 'Starting Aegis...';
+  final AegisSettingsService _settings = AegisSettingsService.instance;
 
   @override
   void initState() {
     super.initState();
+    _settings.onOpenLauncher = () async {
+      _settings.setWakePromptActive(false);
+      if (mounted) setState(() => _showSettings = false);
+      await AegisWindowService.instance.toLauncherMode();
+      await _settings.showFromTray();
+    };
+    _settings.onOpenSettings = () async {
+      _settings.setWakePromptActive(false);
+      if (mounted) setState(() => _showSettings = true);
+      await AegisWindowService.instance.toLauncherMode();
+      await _settings.showFromTray();
+    };
+    _settings.onWakePromptRequested = () async {
+      await windowManager.setSize(const Size(320, 150));
+      await windowManager.center();
+      await _settings.showFromTray();
+    };
     _loadWorkspaces();
   }
 
@@ -218,10 +239,13 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: AegisWindowService.instance,
+      listenable: Listenable.merge([AegisWindowService.instance, _settings]),
       builder: (context, _) {
         if (AegisWindowService.instance.isExecutionMode) {
           return const SizedBox.shrink();
+        }
+        if (_settings.isWakePromptActive) {
+          return _buildWakePromptView();
         }
         return AegisWindowFrame(
       isLauncher: true,
@@ -235,7 +259,9 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (_isLoading)
+                    if (_showSettings)
+                      Expanded(child: _buildSettingsView())
+                    else if (_isLoading)
                       Expanded(
                         child: Center(
                           child: Column(
@@ -259,13 +285,16 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
                       )
                     else if (_hasError)
                       Expanded(child: _buildErrorState())
-                    else if (_workspaces.isEmpty)
-                      Expanded(child: _buildEmptyState())
-                    else
-                      Expanded(child: _buildWorkspaceList()),
+                    else ...[
+                      if (_settings.shouldShowPermissionPrompt) _buildPermissionBanner(),
+                      if (_workspaces.isEmpty)
+                        Expanded(child: _buildEmptyState())
+                      else
+                        Expanded(child: _buildWorkspaceList()),
+                    ],
                   ],
                 ),
-                if (!_isLoading && !_hasError)
+                if (!_showSettings && !_isLoading && !_hasError)
                   Positioned(
                     bottom: 16,
                     right: 16,
@@ -278,6 +307,239 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
       ),
     );
       },
+    );
+  }
+
+  Widget _buildWakePromptView() {
+    return Material(
+      color: Colors.transparent,
+      child: Center(
+        child: Container(
+          width: double.infinity,
+          margin: const EdgeInsets.all(8),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+          decoration: BoxDecoration(
+            color: const Color(0xFF111317).withValues(alpha: 0.94),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.45),
+                blurRadius: 16,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Do you have work with me?',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: AegisTheme.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () async {
+                      _settings.setWakePromptActive(false);
+                      await _settings.hideToTray();
+                    },
+                    style: TextButton.styleFrom(
+                      foregroundColor: AegisTheme.textSecondary,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    ),
+                    child: const Text('No', style: TextStyle(fontSize: 12.5)),
+                  ),
+                  const SizedBox(width: 8),
+                  ElevatedButton(
+                    onPressed: () async {
+                      _settings.setWakePromptActive(false);
+                      await windowManager.setSkipTaskbar(false);
+                      await AegisWindowService.instance.toLauncherMode();
+                      await _settings.showFromTray();
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AegisTheme.aegisBlue,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+                    ),
+                    child: const Text('Yes', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPermissionBanner() {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AegisTheme.surface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Wake up Aegis on PC startup & unlock?',
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: AegisTheme.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'You can turn this on or off at any time in Settings.',
+            style: TextStyle(fontSize: 11, color: AegisTheme.textSecondary),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(
+                onPressed: () => _settings.respondToPermissionPrompt('never_ask'),
+                style: TextButton.styleFrom(
+                  foregroundColor: AegisTheme.textSecondary,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: const Text('Never ask', style: TextStyle(fontSize: 11.5)),
+              ),
+              const SizedBox(width: 6),
+              TextButton(
+                onPressed: () => _settings.respondToPermissionPrompt('later'),
+                style: TextButton.styleFrom(
+                  foregroundColor: AegisTheme.textSecondary,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: const Text('Later', style: TextStyle(fontSize: 11.5)),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton(
+                onPressed: () => _settings.respondToPermissionPrompt('accept'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AegisTheme.aegisBlue,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                ),
+                child: const Text('Accept', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSettingsView() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 16, 8),
+          child: Row(
+            children: [
+              IconButton(
+                icon: const Icon(Icons.arrow_back, size: 17, color: AegisTheme.textPrimary),
+                onPressed: () => setState(() => _showSettings = false),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              ),
+              const SizedBox(width: 4),
+              const Text(
+                'Settings',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: AegisTheme.textPrimary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const Divider(height: 1),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Wake up on PC Startup',
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: AegisTheme.textPrimary),
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          'Ask on PC startup and unlock',
+                          style: TextStyle(fontSize: 11.5, color: AegisTheme.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Switch(
+                    value: _settings.wakeOnStartup,
+                    activeThumbColor: AegisTheme.aegisBlue,
+                    onChanged: (val) => _settings.setWakeOnStartup(val),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Keep running in System Tray',
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: AegisTheme.textPrimary),
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          'Hide to tray when closed',
+                          style: TextStyle(fontSize: 11.5, color: AegisTheme.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Switch(
+                    value: _settings.keepInTray,
+                    activeThumbColor: AegisTheme.aegisBlue,
+                    onChanged: (val) => _settings.setKeepInTray(val),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -390,15 +652,28 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 10),
-          child: Text(
-            'WORKSPACES',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.bold,
-              letterSpacing: 1.2,
-              color: AegisTheme.textSecondary,
-            ),
+          padding: const EdgeInsets.fromLTRB(20, 16, 16, 10),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'WORKSPACES',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 1.2,
+                  color: AegisTheme.textSecondary,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Settings',
+                icon: const Icon(Icons.settings_outlined, size: 16, color: AegisTheme.textSecondary),
+                onPressed: () => setState(() => _showSettings = true),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                splashRadius: 14,
+              ),
+            ],
           ),
         ),
         Expanded(

@@ -30,7 +30,7 @@ jobs:
 
       - name: Analyze Flutter code
         working-directory: frontend
-        run: flutter analyze --no-fatal-infos lib/core/native_engine.dart lib/ui/window/aegis_window_frame.dart lib/ui/window/aegis_window_service.dart lib/ui/workspace/workspace_home_screen.dart lib/ui/workspace/workspace_editor_screen.dart lib/ui/workspace/workspace_execution_screen.dart
+        run: flutter analyze --no-fatal-infos lib/main.dart lib/core/native_engine.dart lib/core/aegis_settings_service.dart lib/ui/window/aegis_window_frame.dart lib/ui/window/aegis_window_service.dart lib/ui/workspace/workspace_home_screen.dart lib/ui/workspace/workspace_editor_screen.dart lib/ui/workspace/workspace_execution_screen.dart
 
       - name: Build Windows Release
         working-directory: frontend

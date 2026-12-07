@@ -1,6 +1,8 @@
 #include "flutter_window.h"
 
 #include <optional>
+#include <wtsapi32.h>
+#pragma comment(lib, "Wtsapi32.lib")
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -27,6 +29,12 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
+  WTSRegisterSessionNotification(GetHandle(), NOTIFY_FOR_THIS_SESSION);
+  system_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(),
+      "aegis/system_events",
+      &flutter::StandardMethodCodec::GetInstance());
+
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
   });
@@ -40,6 +48,9 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  WTSUnRegisterSessionNotification(GetHandle());
+  system_channel_.reset();
+
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -64,6 +75,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   switch (message) {
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
+      break;
+    case WM_WTSSESSION_CHANGE:
+      if (wparam == WTS_SESSION_UNLOCK && system_channel_) {
+        system_channel_->InvokeMethod("onSessionUnlock", nullptr);
+      }
       break;
   }
 
