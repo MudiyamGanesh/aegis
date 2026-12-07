@@ -84,13 +84,14 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
   // Inline Resource Addition & Context Configuration State
   // ---------------------------------------------------------------------------
   bool _isAddingResource = false;
+  int? _editingResourceIndex;
   final _inlineFormKey = GlobalKey<FormState>();
   final _appSearchController = TextEditingController();
   final _resourceNameController = TextEditingController();
   final _manualExecController = TextEditingController();
 
   // Context Fields
-  String _selectedContextType = 'none'; // 'none', 'file_folder', 'vault', 'virtual_machine', 'website', 'browser_website', 'browser_profile_website', 'browser_profile_group', 'documents'
+  String _selectedContextType = 'none'; // 'none', 'file_folder', 'folder_only', 'file_only', 'website'
   final _contextPathController = TextEditingController();
   bool _isFolder = true;
   final _contextUrlController = TextEditingController();
@@ -277,17 +278,43 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
 
     final list = <String>['none'];
 
-    if (arch == 'FOLDER_WORKSPACE' ||
-        name.contains('code') ||
-        name.contains('studio') ||
-        name.contains('antigravity') ||
+    if (arch == 'FOLDER_FILE_IDE' ||
+        arch == 'FOLDER_WORKSPACE' ||
+        name.contains('visual studio code') ||
+        name == 'code' ||
         name.contains('cursor') ||
+        name.contains('antigravity') ||
         name.contains('windsurf') ||
-        name.contains('idea') ||
-        name.contains('pycharm') ||
-        exe.contains('code') ||
+        name.contains('sublime') ||
+        exe.endsWith('code.exe') ||
         exe.contains('antigravity')) {
       list.add('file_folder');
+      return list;
+    }
+
+    if (arch == 'FOLDER_ONLY' ||
+        name.contains('file explorer') ||
+        name.contains('git gui') ||
+        name.contains('android studio') ||
+        name.contains('intellij') ||
+        name.contains('pycharm') ||
+        name.contains('obsidian') ||
+        exe.contains('obsidian') ||
+        exe.endsWith('explorer.exe')) {
+      list.add('folder_only');
+      return list;
+    }
+
+    if (arch == 'FILE_ONLY' ||
+        name.contains('wordcraft') ||
+        name.contains('deckcraft') ||
+        name.contains('notepad') ||
+        name.contains('word') ||
+        name.contains('excel') ||
+        name.contains('powerpoint') ||
+        name.contains('acrobat') ||
+        name.contains('pdf')) {
+      list.add('file_only');
       return list;
     }
 
@@ -299,14 +326,12 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
         name.contains('browser') ||
         exe.contains('chrome') ||
         exe.contains('msedge')) {
-      list.addAll(['website']);
+      list.add('website');
       return list;
     }
 
-    if (arch == 'VAULT_KNOWLEDGE' || name.contains('obsidian') || exe.contains('obsidian')) {
-      list.addAll(['vault', 'file_folder']);
-      return list;
-    }
+    // Standalone / UWP / PWA / unknown apps default to Application Only
+    return list;
 
     if (arch == 'MANAGED_RESOURCE' ||
         name.contains('virtualbox') ||
@@ -377,6 +402,7 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
   void _closeInlineResourceAddition() {
     setState(() {
       _isAddingResource = false;
+      _editingResourceIndex = null;
     });
   }
 
@@ -575,16 +601,21 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
 
       switch (_selectedContextType) {
         case 'file_folder':
+        case 'folder_only':
+        case 'file_only':
           resourceType = 'application_project';
           final targetPath = _contextPathController.text.trim();
           if (targetPath.isEmpty) {
-            setState(() => _errorText = 'Please choose a folder or file.');
+            setState(() => _errorText = 'Please choose a ${_selectedContextType == 'file_only' ? 'file' : 'folder or file'}.');
             return;
           }
+          final isFolderTarget = _selectedContextType == 'folder_only'
+              ? true
+              : (_selectedContextType == 'file_only' ? false : _isFolder);
           contextData['path'] = targetPath;
-          contextData['is_folder'] = _isFolder;
+          contextData['is_folder'] = isFolderTarget;
           config['project_path'] = targetPath;
-          config['target_type'] = _isFolder ? 'Folder' : 'File';
+          config['target_type'] = isFolderTarget ? 'Folder' : 'File';
           break;
 
         case 'website':
@@ -682,20 +713,81 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
       config['context'] = contextData;
     }
 
+    final existingId = (_editingResourceIndex != null && _editingResourceIndex! < _resources.length)
+        ? _resources[_editingResourceIndex!].id
+        : 'res-${DateTime.now().microsecondsSinceEpoch}';
+
     final newResource = Resource(
-      id: 'res-${DateTime.now().microsecondsSinceEpoch}',
+      id: existingId,
       name: resourceName,
       resourceType: resourceType,
-      providerType: 'intent',
-      desiredState: 'ready',
+      providerType: resourceType == 'browser' ? 'browser' : 'intent',
+      desiredState: resourceType == 'browser' ? 'running' : 'ready',
       retryPolicy: const RetryPolicy(maxAttempts: 3, timeoutSeconds: 300.0),
       config: config,
     );
 
     setState(() {
-      _resources.add(newResource);
+      if (_editingResourceIndex != null && _editingResourceIndex! < _resources.length) {
+        _resources[_editingResourceIndex!] = newResource;
+      } else {
+        _resources.add(newResource);
+      }
+      _editingResourceIndex = null;
       _isDirty = true;
       _isAddingResource = false;
+    });
+  }
+
+  void _editExistingResource(int index) {
+    final res = _resources[index];
+    final cfg = res.config;
+    final ctx = cfg['context'] is Map ? Map<String, dynamic>.from(cfg['context']) : <String, dynamic>{};
+    final exe = (cfg['executable'] ?? cfg['app_path'] ?? '').toString();
+    final projPath = (cfg['project_path'] ?? ctx['path'] ?? '').toString();
+    final url = (cfg['url'] ?? ctx['url'] ?? '').toString();
+    final browser = (cfg['browser'] ?? ctx['browser'] ?? '').toString();
+    final isFolderTarget = (ctx['is_folder'] as bool?) ?? (cfg['target_type']?.toString().toLowerCase() == 'folder');
+
+    Map<String, dynamic>? matchedApp;
+    for (final a in _knownApps) {
+      final aExe = (a['executable_path'] ?? '').toString().toLowerCase();
+      final aName = (a['display_name'] ?? '').toString().toLowerCase();
+      if ((exe.isNotEmpty && aExe == exe.toLowerCase()) ||
+          (browser.isNotEmpty && aName == browser.toLowerCase())) {
+        matchedApp = a;
+        break;
+      }
+    }
+
+    String nextCtx = 'none';
+    if (url.isNotEmpty || res.resourceType == 'browser') {
+      nextCtx = 'website';
+    } else if (projPath.isNotEmpty) {
+      final allowed = _computeSupportedContexts(matchedApp);
+      if (allowed.contains('folder_only')) {
+        nextCtx = 'folder_only';
+      } else if (allowed.contains('file_only')) {
+        nextCtx = 'file_only';
+      } else {
+        nextCtx = 'file_folder';
+      }
+    }
+
+    setState(() {
+      _editingResourceIndex = index;
+      _isAddingResource = true;
+      _selectedApp = matchedApp;
+      _selectedAppPath = exe.isNotEmpty ? exe : matchedApp?['executable_path']?.toString();
+      _selectedAppName = matchedApp?['display_name']?.toString() ?? (browser.isNotEmpty ? browser : res.name);
+      _appSearchController.text = _selectedAppName ?? '';
+      _manualExecController.text = _selectedAppPath ?? '';
+      _selectedContextType = nextCtx;
+      _isFolder = isFolderTarget;
+      _contextPathController.text = projPath;
+      _contextUrlController.text = url;
+      _resourceNameController.text = res.name;
+      _errorText = null;
     });
   }
 
@@ -1668,10 +1760,9 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
                 final allChips = <String, Map<String, dynamic>>{
                   'none': {'label': 'Application Only', 'icon': Icons.crop_square},
                   'file_folder': {'label': 'File / Folder', 'icon': Icons.folder_outlined},
+                  'folder_only': {'label': 'Folder', 'icon': Icons.folder_outlined},
+                  'file_only': {'label': 'File', 'icon': Icons.insert_drive_file_outlined},
                   'website': {'label': 'Website', 'icon': Icons.public},
-                  'browser_website': {'label': 'Browser + Website', 'icon': Icons.open_in_browser},
-                  'browser_profile_website': {'label': 'Browser + Profile + Website', 'icon': Icons.person_pin_outlined},
-                  'browser_profile_group': {'label': 'Browser + Profile + Group', 'icon': Icons.tab},
                   'virtual_machine': {'label': 'Virtual Machine', 'icon': Icons.computer},
                   'vault': {'label': 'Vault', 'icon': Icons.shield_outlined},
                   'documents': {'label': 'Documents', 'icon': Icons.library_books_outlined},
@@ -1733,8 +1824,8 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
                 const SizedBox(width: 10),
                 ElevatedButton.icon(
                   onPressed: _addResourceToWorkspace,
-                  icon: const Icon(Icons.add, size: 16),
-                  label: const Text('Add to Workspace'),
+                  icon: Icon(_editingResourceIndex != null ? Icons.check : Icons.add, size: 16),
+                  label: Text(_editingResourceIndex != null ? 'Update Resource' : 'Add to Workspace'),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AegisTheme.aegisBlue,
                     foregroundColor: Colors.white,
@@ -1773,45 +1864,51 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
   Widget _buildDynamicContextInputs() {
     switch (_selectedContextType) {
       case 'file_folder':
+      case 'folder_only':
+      case 'file_only':
         final selectedPath = _contextPathController.text.trim();
+        final allowFolder = _selectedContextType != 'file_only';
+        final allowFile = _selectedContextType != 'folder_only';
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                ElevatedButton.icon(
-                  onPressed: () {
-                    setState(() => _isFolder = true);
-                    _pickContextPath(folderOnly: true);
-                  },
-                  icon: const Icon(Icons.folder_open, size: 15),
-                  label: const Text('Choose Folder', style: TextStyle(fontSize: 12)),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _isFolder && selectedPath.isNotEmpty
-                        ? AegisTheme.aegisBlue
-                        : AegisTheme.surface,
-                    foregroundColor: Colors.white,
-                    side: const BorderSide(color: Colors.white24),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                if (allowFolder)
+                  ElevatedButton.icon(
+                    onPressed: () {
+                      setState(() => _isFolder = true);
+                      _pickContextPath(folderOnly: true);
+                    },
+                    icon: const Icon(Icons.folder_open, size: 15),
+                    label: const Text('Choose Folder', style: TextStyle(fontSize: 12)),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _isFolder && selectedPath.isNotEmpty
+                          ? AegisTheme.aegisBlue
+                          : AegisTheme.surface,
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Colors.white24),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                ElevatedButton.icon(
-                  onPressed: () {
-                    setState(() => _isFolder = false);
-                    _pickContextPath(folderOnly: false);
-                  },
-                  icon: const Icon(Icons.insert_drive_file_outlined, size: 15),
-                  label: const Text('Choose File', style: TextStyle(fontSize: 12)),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: !_isFolder && selectedPath.isNotEmpty
-                        ? AegisTheme.aegisBlue
-                        : AegisTheme.surface,
-                    foregroundColor: Colors.white,
-                    side: const BorderSide(color: Colors.white24),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                if (allowFolder && allowFile) const SizedBox(width: 8),
+                if (allowFile)
+                  ElevatedButton.icon(
+                    onPressed: () {
+                      setState(() => _isFolder = false);
+                      _pickContextPath(folderOnly: false);
+                    },
+                    icon: const Icon(Icons.insert_drive_file_outlined, size: 15),
+                    label: const Text('Choose File', style: TextStyle(fontSize: 12)),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: !_isFolder && selectedPath.isNotEmpty
+                          ? AegisTheme.aegisBlue
+                          : AegisTheme.surface,
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Colors.white24),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    ),
                   ),
-                ),
               ],
             ),
             const SizedBox(height: 10),
@@ -2355,6 +2452,11 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
                             ),
                           ],
                         ),
+                      ),
+                      IconButton(
+                        tooltip: 'Edit Resource',
+                        icon: const Icon(Icons.edit_outlined, color: AegisTheme.aegisBlue, size: 18),
+                        onPressed: () => _editExistingResource(index),
                       ),
                       IconButton(
                         icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 18),

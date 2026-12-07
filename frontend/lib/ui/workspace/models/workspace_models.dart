@@ -58,6 +58,8 @@ class Workspace {
   final String description;
   final int resourceCount;
   final List<Resource> resources;
+  final bool isPinned;
+  final String? lastUsedAt;
 
   const Workspace({
     required this.id,
@@ -65,6 +67,8 @@ class Workspace {
     required this.description,
     required this.resourceCount,
     this.resources = const [],
+    this.isPinned = false,
+    this.lastUsedAt,
   });
 
   factory Workspace.fromJson(Map<String, dynamic> json) {
@@ -74,15 +78,17 @@ class Workspace {
       parsedResources = resourcesList.map((r) => Resource.fromJson(r as Map<String, dynamic>)).toList();
     }
     
-    // For listing, we might get 'resourceCount'.
-    // For detail fetch, we get the actual 'resources' list (or metadata mapping).
     int count = json['resourceCount'] as int? ?? parsedResources.length;
 
-    // Handle description properly. List returns it in root, detail returns it in metadata.
     String desc = json['description'] as String? ?? '';
-    if (desc.isEmpty && json['metadata'] != null) {
-      desc = (json['metadata'] as Map<String, dynamic>)['description'] as String? ?? '';
+    final meta = json['metadata'] as Map<String, dynamic>?;
+    if (desc.isEmpty && meta != null) {
+      desc = meta['description'] as String? ?? '';
     }
+    final pinned = (json['pinned'] as bool?) ?? (meta?['pinned'] as bool?) ?? false;
+    final lastUsed = (json['last_used_at'] as String?) ??
+        (meta?['last_used_at'] as String?) ??
+        (meta?['created_at'] as String?);
 
     return Workspace(
       id: json['id'] as String,
@@ -90,6 +96,8 @@ class Workspace {
       description: desc,
       resourceCount: count,
       resources: parsedResources,
+      isPinned: pinned,
+      lastUsedAt: lastUsed,
     );
   }
 }

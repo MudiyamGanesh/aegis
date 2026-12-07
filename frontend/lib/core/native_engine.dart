@@ -154,17 +154,22 @@ class AegisNativeEngine {
     file.writeAsStringSync(sb.toString(), flush: true);
   }
 
-  Workspace _mapToWorkspace(Map<String, dynamic> data) {
+  Workspace _mapToWorkspace(Map<String, dynamic> data, {File? file}) {
     final meta = data['metadata'] is Map ? Map<String, dynamic>.from(data['metadata']) : <String, dynamic>{};
     final resList = (data['resources'] as List<dynamic>? ?? [])
         .map((r) => Resource.fromJson(Map<String, dynamic>.from(r as Map)))
         .toList();
+    final isPinned = meta['pinned'] == true;
+    final lastUsed = (meta['last_used_at'] ?? meta['created_at'])?.toString() ??
+        file?.lastModifiedSync().toUtc().toIso8601String();
     return Workspace(
       id: data['id'].toString(),
       name: data['name'].toString(),
       description: (meta['description'] ?? '').toString(),
       resourceCount: resList.length,
       resources: resList,
+      isPinned: isPinned,
+      lastUsedAt: lastUsed,
     );
   }
 
@@ -173,17 +178,35 @@ class AegisNativeEngine {
         .listSync()
         .whereType<File>()
         .where((f) => f.path.toLowerCase().endsWith('.yaml') || f.path.toLowerCase().endsWith('.yml'))
-        .toList()
-      ..sort((a, b) => a.path.toLowerCase().compareTo(b.path.toLowerCase()));
+        .toList();
 
     final list = <Workspace>[];
     for (final f in files) {
       final data = _readWorkspaceFile(f);
       if (data != null) {
-        list.add(_mapToWorkspace(data));
+        list.add(_mapToWorkspace(data, file: f));
       }
     }
+    list.sort((a, b) {
+      if (a.isPinned != b.isPinned) return a.isPinned ? -1 : 1;
+      final aTime = DateTime.tryParse(a.lastUsedAt ?? '') ?? DateTime.fromMillisecondsSinceEpoch(0);
+      final bTime = DateTime.tryParse(b.lastUsedAt ?? '') ?? DateTime.fromMillisecondsSinceEpoch(0);
+      final cmp = bTime.compareTo(aTime);
+      if (cmp != 0) return cmp;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
     return list;
+  }
+
+  Future<Workspace> togglePinWorkspace(String id) async {
+    final found = _findWorkspaceById(id);
+    if (found == null) throw Exception('Workspace not found');
+    final data = Map<String, dynamic>.from(found.data);
+    final meta = data['metadata'] is Map ? Map<String, dynamic>.from(data['metadata']) : <String, dynamic>{};
+    meta['pinned'] = !(meta['pinned'] == true);
+    data['metadata'] = meta;
+    _saveWorkspaceMap(found.file, data);
+    return _mapToWorkspace(data, file: found.file);
   }
 
   Future<Workspace> getWorkspace(String id) async {
@@ -203,16 +226,22 @@ class AegisNativeEngine {
     final suffix = id.split('-').first;
     final file = File('${storageDir.path}\\${safeName}_$suffix.yaml');
 
+    final nowIso = DateTime.now().toUtc().toIso8601String();
     final data = <String, dynamic>{
       'id': id,
       'name': trimmed,
-      'metadata': description.trim().isNotEmpty ? {'description': description.trim()} : <String, dynamic>{},
+      'metadata': {
+        if (description.trim().isNotEmpty) 'description': description.trim(),
+        'created_at': nowIso,
+        'last_used_at': nowIso,
+        'pinned': false,
+      },
       'resources': <dynamic>[],
       'dependencies': <dynamic>[],
       'config': <String, dynamic>{},
     };
     _saveWorkspaceMap(file, data);
-    return _mapToWorkspace(data);
+    return _mapToWorkspace(data, file: file);
   }
 
   Future<Workspace> updateWorkspace(
@@ -419,8 +448,9 @@ class AegisNativeEngine {
       seenPaths.add(normPath);
 
       final lowerName = name.toLowerCase();
+      final lowerExe = exePath.toLowerCase();
       String arch = 'GENERIC_APP';
-      List<String> contexts = ['none', 'file_folder'];
+      List<String> contexts = ['none'];
 
       if (lowerName.contains('chrome') ||
           lowerName.contains('edge') ||
@@ -428,17 +458,32 @@ class AegisNativeEngine {
           lowerName.contains('brave')) {
         arch = 'BROWSER_PROFILE';
         contexts = ['none', 'website'];
-      } else if (lowerName.contains('code') ||
-          lowerName.contains('studio') ||
-          lowerName.contains('idea') ||
-          lowerName.contains('antigravity') ||
-          lowerName.contains('obsidian') ||
-          lowerName.contains('orca') ||
+      } else if (lowerName.contains('visual studio code') ||
+          lowerName == 'code' ||
           lowerName.contains('cursor') ||
-          lowerName.contains('pycharm') ||
-          lowerName.contains('sublime')) {
-        arch = 'FOLDER_WORKSPACE';
+          lowerName.contains('antigravity') ||
+          lowerName.contains('windsurf') ||
+          lowerName.contains('sublime') ||
+          lowerExe.endsWith('code.exe')) {
+        arch = 'FOLDER_FILE_IDE';
         contexts = ['none', 'file_folder'];
+      } else if (lowerName.contains('file explorer') ||
+          lowerName.contains('git gui') ||
+          lowerName.contains('android studio') ||
+          lowerName.contains('intellij') ||
+          lowerName.contains('pycharm') ||
+          lowerName.contains('obsidian')) {
+        arch = 'FOLDER_ONLY';
+        contexts = ['none', 'folder_only'];
+      } else if (lowerName.contains('wordcraft') ||
+          lowerName.contains('notepad') ||
+          lowerName.contains('word') ||
+          lowerName.contains('excel') ||
+          lowerName.contains('powerpoint') ||
+          lowerName.contains('acrobat') ||
+          lowerName.contains('pdf')) {
+        arch = 'FILE_ONLY';
+        contexts = ['none', 'file_only'];
       }
 
       results.add({
@@ -589,7 +634,11 @@ class AegisNativeEngine {
     final found = _findWorkspaceById(workspaceId);
     if (found == null) throw Exception('Workspace not found');
 
-    final data = found.data;
+    final data = Map<String, dynamic>.from(found.data);
+    final meta = data['metadata'] is Map ? Map<String, dynamic>.from(data['metadata']) : <String, dynamic>{};
+    meta['last_used_at'] = DateTime.now().toUtc().toIso8601String();
+    data['metadata'] = meta;
+    _saveWorkspaceMap(found.file, data);
     final wsName = data['name'].toString();
     final resources = (data['resources'] as List<dynamic>? ?? [])
         .map((r) => Map<String, dynamic>.from(r as Map))
@@ -805,9 +854,14 @@ class AegisNativeEngine {
     if (isPackaged) {
       await Process.start('explorer.exe', [exePath], mode: ProcessStartMode.detached);
     } else {
+      final lowerExe = exePath.toLowerCase();
+      final isBrowserExe = lowerExe.endsWith('msedge.exe') ||
+          lowerExe.endsWith('chrome.exe') ||
+          lowerExe.endsWith('brave.exe');
       final args = <String>[
         ...(config['args'] is List ? (config['args'] as List).map((e) => e.toString()) : const <String>[]),
         if (projectPath.isNotEmpty) projectPath,
+        if (projectPath.isEmpty && isBrowserExe) '--new-window',
       ];
       await Process.start(exePath, args, mode: ProcessStartMode.detached);
     }

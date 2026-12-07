@@ -4,7 +4,6 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../core/theme.dart';
 import 'models/workspace_models.dart';
 import 'repository/workspace_repository.dart';
-import 'workspace_details_screen.dart';
 import 'workspace_editor_screen.dart';
 import 'workspace_execution_screen.dart';
 import '../window/aegis_window_frame.dart';
@@ -68,7 +67,7 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
     
     if (result is Workspace) {
       if (!mounted) return;
-      _handleOpenWorkspace(result);
+      _loadWorkspaces();
     } else if (mounted) {
       _loadWorkspaces();
     }
@@ -84,14 +83,12 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
     }
   }
 
-  Future<void> _handleOpenWorkspace(Workspace workspace) async {
-    await AegisWindowService.instance.openManagementRoute(
-      context,
-      WorkspaceDetailsScreen(workspaceId: workspace.id),
-    );
-    
-    if (mounted) {
-      _loadWorkspaces();
+  Future<void> _handleTogglePin(Workspace workspace) async {
+    try {
+      await _repository.togglePinWorkspace(workspace.id);
+      if (mounted) _loadWorkspaces();
+    } catch (e) {
+      if (mounted) _showSnackbar('Failed to update pin');
     }
   }
 
@@ -226,7 +223,7 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
         backgroundColor: Colors.transparent,
         body: Center(
           child: SizedBox(
-            width: 450,
+            width: 380,
             child: Stack(
               children: [
                 Column(
@@ -411,24 +408,34 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
   }
 
   Widget _buildWorkspaceRow(Workspace workspace) {
-    return InkWell(
-      onTap: () => _handleOpenWorkspace(workspace),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 14.0),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  workspace.name,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w500,
-                    color: AegisTheme.textPrimary,
-                  ),
+                Row(
+                  children: [
+                    if (workspace.isPinned) ...[
+                      const Icon(Icons.push_pin, size: 13, color: AegisTheme.aegisBlue),
+                      const SizedBox(width: 6),
+                    ],
+                    Expanded(
+                      child: Text(
+                        workspace.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w500,
+                          color: AegisTheme.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -460,13 +467,28 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
                 splashRadius: 20,
                 padding: EdgeInsets.zero,
                 onSelected: (value) {
-                  if (value == 'edit') {
+                  if (value == 'pin') {
+                    _handleTogglePin(workspace);
+                  } else if (value == 'edit') {
                     _handleEdit(workspace);
                   } else if (value == 'delete') {
                     _handleDelete(workspace);
                   }
                 },
                 itemBuilder: (context) => [
+                  PopupMenuItem(
+                    value: 'pin',
+                    child: Row(
+                      children: [
+                        Icon(
+                          workspace.isPinned ? Icons.push_pin_outlined : Icons.push_pin,
+                          size: 16,
+                        ),
+                        const SizedBox(width: 12),
+                        Text(workspace.isPinned ? 'Unpin' : 'Pin to Top'),
+                      ],
+                    ),
+                  ),
                   const PopupMenuItem(
                     value: 'edit',
                     child: Row(
@@ -505,7 +527,6 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
           ),
         ],
       ),
-    ),
     );
   }
 }

@@ -23,8 +23,8 @@ class AegisWindowService extends ChangeNotifier with WindowListener {
     }
   }
 
-  static const Size launcherSize = Size(450, 360);
-  static const Size launcherMinSize = Size(400, 320);
+  static const Size launcherSize = Size(380, 360);
+  static const Size launcherMinSize = Size(360, 320);
   static const Size executionSize = Size(380, 340);
 
   AegisWindowMode _currentMode = AegisWindowMode.launcher;

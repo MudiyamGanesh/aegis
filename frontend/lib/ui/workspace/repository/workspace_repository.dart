@@ -48,6 +48,8 @@ class WorkspaceRepository {
 
   Future<void> deleteWorkspace(String id) => _engine.deleteWorkspace(id);
 
+  Future<Workspace> togglePinWorkspace(String id) => _engine.togglePinWorkspace(id);
+
   Future<Resource> addResource(
     String workspaceId,
     String name,
