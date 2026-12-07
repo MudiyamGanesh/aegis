@@ -84,6 +84,7 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
   // Inline Resource Addition & Context Configuration State
   // ---------------------------------------------------------------------------
   bool _isAddingResource = false;
+  int _rightTabIndex = 0; // 0 = Resources, 1 = Execution Flow
   int? _editingResourceIndex;
   final _inlineFormKey = GlobalKey<FormState>();
   final _appSearchController = TextEditingController();
@@ -1215,7 +1216,6 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
     final titleText = _isNewWorkspace ? 'Create Workspace' : 'Edit Workspace';
 
     return AegisWindowFrame(
-      title: titleText,
       child: PopScope(
         canPop: false,
         onPopInvokedWithResult: (didPop, result) async {
@@ -1224,151 +1224,244 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
         },
         child: Scaffold(
           backgroundColor: AegisTheme.background,
-          appBar: AppBar(
-            backgroundColor: Colors.transparent,
-            elevation: 0,
-            leading: IconButton(
-              icon: const Icon(Icons.arrow_back, color: AegisTheme.textPrimary),
-              onPressed: _handleBack,
-            ),
-            title: Text(
-              titleText,
-              style: const TextStyle(color: AegisTheme.textPrimary, fontWeight: FontWeight.w600),
-            ),
-            actions: [
-              if (_isLaunching)
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 16.0),
-                  child: SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      valueColor: AlwaysStoppedAnimation<Color>(AegisTheme.aegisBlue),
-                    ),
-                  ),
-                )
-              else
-                TextButton.icon(
-                  onPressed: _isSaving ? null : _handleLaunch,
-                  icon: const Icon(Icons.play_arrow, size: 18),
-                  label: const Text('Test Launch', style: TextStyle(fontWeight: FontWeight.bold)),
-                  style: TextButton.styleFrom(
-                    foregroundColor: AegisTheme.aegisBlue,
-                  ),
-                ),
-              const SizedBox(width: 8),
-              TextButton.icon(
-                onPressed: (_isSaving || _isLaunching) ? null : _handleSave,
-                icon: _isSaving
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          valueColor: AlwaysStoppedAnimation<Color>(AegisTheme.aegisBlue),
-                        ),
-                      )
-                    : const Icon(Icons.check, size: 18),
-                label: Text(
-                  _isSaving ? 'Saving...' : 'Save',
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                style: TextButton.styleFrom(
-                  foregroundColor: AegisTheme.aegisBlue,
-                ),
-              ),
-              const SizedBox(width: 16),
-            ],
-          ),
           body: SafeArea(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final isWide = constraints.maxWidth >= 900;
-                return SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 1100),
+            child: Stack(
+              children: [
+                Column(
+                  children: [
+                    // Unified single-line editor header (no duplicate window title)
+                    Container(
+                      height: 52,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      decoration: BoxDecoration(
+                        border: Border(
+                          bottom: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.arrow_back, size: 18, color: AegisTheme.textPrimary),
+                            onPressed: _handleBack,
+                            tooltip: 'Back',
+                            splashRadius: 18,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            titleText,
+                            style: const TextStyle(
+                              color: AegisTheme.textPrimary,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const Spacer(),
+                          if (_isLaunching)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 16),
+                              child: SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  valueColor: AlwaysStoppedAnimation<Color>(AegisTheme.aegisBlue),
+                                ),
+                              ),
+                            )
+                          else
+                            OutlinedButton.icon(
+                              onPressed: _isSaving ? null : _handleLaunch,
+                              icon: const Icon(Icons.play_arrow, size: 16),
+                              label: const Text('Test Launch'),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: AegisTheme.textPrimary,
+                                side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                minimumSize: const Size(0, 32),
+                                textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                              ),
+                            ),
+                          const SizedBox(width: 8),
+                          ElevatedButton.icon(
+                            onPressed: (_isSaving || _isLaunching) ? null : _handleSave,
+                            icon: _isSaving
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                                    ),
+                                  )
+                                : const Icon(Icons.check, size: 15),
+                            label: Text(_isSaving ? 'Saving...' : 'Save'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AegisTheme.aegisBlue,
+                              foregroundColor: Colors.white,
+                              elevation: 0,
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                              minimumSize: const Size(0, 32),
+                              textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    if (_errorText != null)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.04),
+                          border: Border(
+                            bottom: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.error_outline, color: AegisTheme.aegisBlue, size: 16),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                _errorText!,
+                                style: const TextStyle(color: AegisTheme.textPrimary, fontSize: 12),
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.close, size: 15, color: AegisTheme.textSecondary),
+                              onPressed: () => setState(() => _errorText = null),
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                    // Full-width 2-pane split workspace
+                    Expanded(
                       child: Form(
                         key: _formKey,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (_errorText != null) ...[
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final isWide = constraints.maxWidth >= 760;
+                            if (isWide) {
+                              return Row(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  SizedBox(
+                                    width: 320,
+                                    child: _buildWorkspaceDetailsArea(),
+                                  ),
+                                  Container(
+                                    width: 1,
+                                    color: Colors.white.withValues(alpha: 0.08),
+                                  ),
+                                  Expanded(
+                                    child: _buildRightContentPane(),
+                                  ),
+                                ],
+                              );
+                            }
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _buildWorkspaceDetailsArea(compact: true),
+                                Container(
+                                  height: 1,
+                                  color: Colors.white.withValues(alpha: 0.08),
+                                ),
+                                Expanded(child: _buildRightContentPane()),
+                              ],
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+
+                // Right-side Slide-Over Inspector Drawer for Add / Edit Resource
+                if (_isAddingResource) ...[
+                  Positioned.fill(
+                    child: GestureDetector(
+                      onTap: _closeInlineResourceAddition,
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        color: Colors.black.withValues(alpha: 0.45),
+                      ),
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final drawerWidth = constraints.maxWidth > 500 ? 450.0 : constraints.maxWidth * 0.92;
+                        return Container(
+                          width: drawerWidth,
+                          height: double.infinity,
+                          decoration: BoxDecoration(
+                            color: AegisTheme.surface,
+                            border: Border(
+                              left: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.45),
+                                blurRadius: 24,
+                                offset: const Offset(-6, 0),
+                              ),
+                            ],
+                          ),
+                          child: Column(
+                            children: [
                               Container(
-                                padding: const EdgeInsets.all(12),
-                                margin: const EdgeInsets.only(bottom: 20),
+                                height: 52,
+                                padding: const EdgeInsets.symmetric(horizontal: 20),
                                 decoration: BoxDecoration(
-                                  color: Colors.redAccent.withValues(alpha: 0.1),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: Colors.redAccent.withValues(alpha: 0.5)),
+                                  border: Border(
+                                    bottom: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+                                  ),
                                 ),
                                 child: Row(
                                   children: [
-                                    const Icon(Icons.error_outline, color: Colors.redAccent, size: 20),
-                                    const SizedBox(width: 12),
+                                    const Icon(Icons.tune, size: 16, color: AegisTheme.aegisBlue),
+                                    const SizedBox(width: 8),
                                     Expanded(
                                       child: Text(
-                                        _errorText!,
-                                        style: const TextStyle(color: Colors.redAccent),
+                                        _editingResourceIndex != null ? 'Edit resource' : 'Add resource',
+                                        style: const TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                          color: AegisTheme.textPrimary,
+                                        ),
                                       ),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.close, size: 18, color: AegisTheme.textSecondary),
+                                      onPressed: _closeInlineResourceAddition,
+                                      tooltip: 'Close',
+                                      splashRadius: 18,
                                     ),
                                   ],
                                 ),
                               ),
-                            ],
-                            if (isWide)
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  // Left Column: Workspace Details + Resource Area
-                                  Expanded(
-                                    flex: 5,
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                                      children: [
-                                        _buildWorkspaceDetailsArea(),
-                                        const SizedBox(height: 24),
-                                        _buildResourceArea(),
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 28),
-                                  // Right Column: Added Resources + Execution Flow
-                                  Expanded(
-                                    flex: 6,
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                                      children: [
-                                        _buildAddedResourcesArea(),
-                                        const SizedBox(height: 24),
-                                        _buildExecutionFlowArea(),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              )
-                            else
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  _buildWorkspaceDetailsArea(),
-                                  const SizedBox(height: 24),
-                                  _buildResourceArea(),
-                                  const SizedBox(height: 24),
-                                  _buildAddedResourcesArea(),
-                                  const SizedBox(height: 24),
-                                  _buildExecutionFlowArea(),
-                                ],
+                              Expanded(
+                                child: SingleChildScrollView(
+                                  padding: const EdgeInsets.all(20),
+                                  child: _buildInlineResourceAdditionForm(),
+                                ),
                               ),
-                          ],
-                        ),
-                      ),
+                            ],
+                          ),
+                        );
+                      },
                     ),
                   ),
-                );
-              },
+                ],
+              ],
             ),
           ),
         ),
@@ -1377,48 +1470,52 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
   }
 
   // ---------------------------------------------------------------------------
-  // Area 1: Workspace Details
+  // Left Pane: Workspace Details (Flat Inspector Style)
   // ---------------------------------------------------------------------------
-  Widget _buildWorkspaceDetailsArea() {
+  Widget _buildWorkspaceDetailsArea({bool compact = false}) {
+    final issueCount = _resources.where((r) => _validateResourcePreExecution(r).isNotEmpty).length;
+
     return Container(
-      padding: const EdgeInsets.all(20.0),
-      decoration: BoxDecoration(
-        color: AegisTheme.surface,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.white10),
-      ),
+      padding: EdgeInsets.all(compact ? 16.0 : 24.0),
+      color: AegisTheme.background,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
-            children: [
-              Icon(Icons.folder_special_outlined, size: 16, color: AegisTheme.aegisBlue),
-              SizedBox(width: 8),
-              Text(
-                'WORKSPACE DETAILS',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 1.2,
-                  color: AegisTheme.textSecondary,
-                ),
-              ),
-            ],
+          const Text(
+            'Workspace details',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: AegisTheme.textPrimary,
+            ),
           ),
           const SizedBox(height: 16),
           TextFormField(
             controller: _nameController,
-            style: const TextStyle(color: AegisTheme.textPrimary),
-            decoration: const InputDecoration(
-              labelText: 'Workspace Name',
+            style: const TextStyle(color: AegisTheme.textPrimary, fontSize: 13),
+            decoration: InputDecoration(
+              labelText: 'Workspace name',
               hintText: 'e.g., Daily Engineering',
-              labelStyle: TextStyle(color: AegisTheme.textSecondary),
-              hintStyle: TextStyle(color: Colors.white24),
+              labelStyle: const TextStyle(color: AegisTheme.textSecondary, fontSize: 12),
+              hintStyle: const TextStyle(color: Colors.white24, fontSize: 12),
+              filled: true,
+              fillColor: AegisTheme.surface,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
               enabledBorder: OutlineInputBorder(
-                borderSide: BorderSide(color: Colors.white24),
+                borderRadius: BorderRadius.circular(6),
+                borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
               ),
               focusedBorder: OutlineInputBorder(
-                borderSide: BorderSide(color: AegisTheme.aegisBlue),
+                borderRadius: BorderRadius.circular(6),
+                borderSide: const BorderSide(color: AegisTheme.aegisBlue),
+              ),
+              errorBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(6),
+                borderSide: const BorderSide(color: AegisTheme.aegisBlue),
+              ),
+              focusedErrorBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(6),
+                borderSide: const BorderSide(color: AegisTheme.aegisBlue),
               ),
             ),
             validator: (value) {
@@ -1431,133 +1528,189 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
           const SizedBox(height: 14),
           TextFormField(
             controller: _descriptionController,
-            style: const TextStyle(color: AegisTheme.textPrimary),
-            decoration: const InputDecoration(
-              labelText: 'Description (Optional)',
-              hintText: 'Briefly describe this workspace environment...',
-              labelStyle: TextStyle(color: AegisTheme.textSecondary),
-              hintStyle: TextStyle(color: Colors.white24),
+            style: const TextStyle(color: AegisTheme.textPrimary, fontSize: 13),
+            decoration: InputDecoration(
+              labelText: 'Description (optional)',
+              hintText: 'Briefly describe this workspace...',
+              alignLabelWithHint: true,
+              labelStyle: const TextStyle(color: AegisTheme.textSecondary, fontSize: 12),
+              hintStyle: const TextStyle(color: Colors.white24, fontSize: 12),
+              filled: true,
+              fillColor: AegisTheme.surface,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
               enabledBorder: OutlineInputBorder(
-                borderSide: BorderSide(color: Colors.white24),
+                borderRadius: BorderRadius.circular(6),
+                borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
               ),
               focusedBorder: OutlineInputBorder(
-                borderSide: BorderSide(color: AegisTheme.aegisBlue),
+                borderRadius: BorderRadius.circular(6),
+                borderSide: const BorderSide(color: AegisTheme.aegisBlue),
               ),
             ),
-            maxLines: 2,
+            maxLines: compact ? 2 : 3,
           ),
+          if (!compact) ...[
+            const Spacer(),
+            Container(
+              padding: const EdgeInsets.only(top: 16),
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Configured resources',
+                        style: TextStyle(fontSize: 12, color: AegisTheme.textSecondary),
+                      ),
+                      Text(
+                        '${_resources.length}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AegisTheme.textPrimary,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Validation',
+                        style: TextStyle(fontSize: 12, color: AegisTheme.textSecondary),
+                      ),
+                      Text(
+                        _resources.isEmpty
+                            ? 'No resources'
+                            : (issueCount > 0 ? '$issueCount warning${issueCount == 1 ? '' : 's'}' : 'Ready'),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: issueCount > 0 ? AegisTheme.aegisBlue : AegisTheme.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
 
   // ---------------------------------------------------------------------------
-  // Area 2: Resource Area (Inline Addition & Context Configuration)
+  // Right Pane: Segmented Tab Toggle (Resources | Execution Flow)
   // ---------------------------------------------------------------------------
-  Widget _buildResourceArea() {
-    return Container(
-      padding: const EdgeInsets.all(20.0),
-      decoration: BoxDecoration(
-        color: AegisTheme.surface,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: _isAddingResource ? AegisTheme.aegisBlue.withValues(alpha: 0.6) : Colors.white10),
-      ),
-      child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 250),
-        child: _isAddingResource ? _buildInlineResourceAdditionForm() : _buildResourceAreaNormalState(),
-      ),
-    );
-  }
-
-  Widget _buildResourceAreaNormalState() {
+  Widget _buildRightContentPane() {
     return Column(
-      key: const ValueKey('resource-normal-state'),
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            const Row(
-              children: [
-                Icon(Icons.add_circle_outline, size: 16, color: AegisTheme.aegisBlue),
-                SizedBox(width: 8),
-                Text(
-                  'RESOURCES',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 1.2,
-                    color: AegisTheme.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-            TextButton.icon(
-              onPressed: _openInlineResourceAddition,
-              icon: const Icon(Icons.add, size: 16),
-              label: Text(_resources.isEmpty ? 'Add Resource' : '+ Add More'),
-              style: TextButton.styleFrom(
-                foregroundColor: AegisTheme.aegisBlue,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
         Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(16.0),
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
           decoration: BoxDecoration(
-            color: AegisTheme.background.withValues(alpha: 0.5),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: Colors.white10),
+            border: Border(
+              bottom: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+            ),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Row(
             children: [
-              Row(
-                children: [
-                  const Icon(Icons.layers_outlined, size: 22, color: AegisTheme.textSecondary),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      _resources.isEmpty
-                          ? 'Add Applications & Contexts'
-                          : '${_resources.length} resource${_resources.length == 1 ? '' : 's'} configured',
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: AegisTheme.textPrimary,
-                      ),
+              // Apple / 21st.dev style segmented control
+              Container(
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  color: AegisTheme.surface,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _buildSegmentTab(
+                      label: 'Resources (${_resources.length})',
+                      selected: _rightTabIndex == 0,
+                      onTap: () => setState(() => _rightTabIndex = 0),
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 2),
+                    _buildSegmentTab(
+                      label: 'Execution flow',
+                      selected: _rightTabIndex == 1,
+                      onTap: () => setState(() => _rightTabIndex = 1),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 6),
-              Text(
-                _resources.isEmpty
-                    ? 'Define applications, files, URLs, or environments inline without leaving this screen.'
-                    : 'Configure additional applications or multiple distinct contexts.',
-                style: const TextStyle(fontSize: 12, color: AegisTheme.textSecondary),
-              ),
-              const SizedBox(height: 14),
+              const Spacer(),
               ElevatedButton.icon(
                 onPressed: _openInlineResourceAddition,
-                icon: const Icon(Icons.add, size: 16),
-                label: const Text('Add Resources'),
+                icon: const Icon(Icons.add, size: 15),
+                label: const Text('Add resource'),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AegisTheme.aegisBlue,
                   foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                  elevation: 0,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  minimumSize: const Size(0, 32),
+                  textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
                 ),
               ),
             ],
           ),
         ),
+        Expanded(
+          child: _rightTabIndex == 0
+              ? _buildAddedResourcesArea()
+              : SingleChildScrollView(
+                  padding: const EdgeInsets.all(24),
+                  child: _buildExecutionFlowArea(),
+                ),
+        ),
       ],
     );
   }
 
+  Widget _buildSegmentTab({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? AegisTheme.background : Colors.transparent,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(
+            color: selected ? Colors.white.withValues(alpha: 0.10) : Colors.transparent,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+            color: selected ? AegisTheme.textPrimary : AegisTheme.textSecondary,
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Slide-Over Resource Configuration Form
+  // ---------------------------------------------------------------------------
   Widget _buildInlineResourceAdditionForm() {
     return Form(
       key: _inlineFormKey,
@@ -1565,43 +1718,10 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
         key: const ValueKey('resource-inline-form'),
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    const Icon(Icons.tune, size: 16, color: AegisTheme.aegisBlue),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'INLINE RESOURCE CONFIGURATION',
-                        style: GoogleFonts.lexend(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 1.1,
-                          color: AegisTheme.textPrimary,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              IconButton(
-                icon: const Icon(Icons.close, size: 18, color: AegisTheme.textSecondary),
-                onPressed: _closeInlineResourceAddition,
-                tooltip: 'Cancel',
-                splashRadius: 18,
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-
           // 1. Application Selection
           const Text(
-            '1. SELECT APPLICATION',
-            style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.0, color: AegisTheme.textSecondary),
+            'Application',
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AegisTheme.textSecondary),
           ),
           const SizedBox(height: 8),
           Row(
@@ -2273,209 +2393,188 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
   // ---------------------------------------------------------------------------
   // Area 3: Added Resources (Workspace Resource Inventory & Reordering)
   // ---------------------------------------------------------------------------
+  // Area 3: Resources List (Flat, Hairline-Separated Rows)
+  // ---------------------------------------------------------------------------
   Widget _buildAddedResourcesArea() {
-    return Container(
-      padding: const EdgeInsets.all(20.0),
-      decoration: BoxDecoration(
-        color: AegisTheme.surface,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.white10),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    if (_resources.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32.0),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              const Row(
-                children: [
-                  Icon(Icons.layers, size: 16, color: AegisTheme.aegisBlue),
-                  SizedBox(width: 8),
-                  Text(
-                    'ADDED RESOURCES',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 1.2,
-                      color: AegisTheme.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: AegisTheme.background,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.white10),
+              Icon(Icons.layers_outlined, size: 36, color: AegisTheme.textSecondary.withValues(alpha: 0.45)),
+              const SizedBox(height: 12),
+              const Text(
+                'No resources yet',
+                style: TextStyle(
+                  color: AegisTheme.textPrimary,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
                 ),
-                child: Text(
-                  '${_resources.length} member${_resources.length == 1 ? '' : 's'}',
-                  style: const TextStyle(fontSize: 11, color: AegisTheme.textSecondary),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Add applications, files, folders, or websites to launch with this workspace.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AegisTheme.textSecondary, fontSize: 12),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton.icon(
+                onPressed: _openInlineResourceAddition,
+                icon: const Icon(Icons.add, size: 15),
+                label: const Text('Add resource'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AegisTheme.aegisBlue,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
                 ),
               ),
             ],
           ),
-          if (_resources.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            const Text(
-              'Drag handle to reorder sequence',
-              style: TextStyle(fontSize: 11, color: AegisTheme.textSecondary),
-            ),
-          ],
-          const SizedBox(height: 16),
-          if (_resources.isEmpty)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(vertical: 36.0, horizontal: 16.0),
-              decoration: BoxDecoration(
-                color: AegisTheme.background.withValues(alpha: 0.4),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Colors.white10),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Launch sequence',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AegisTheme.textSecondary),
               ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.layers_clear, size: 40, color: AegisTheme.textSecondary.withValues(alpha: 0.5)),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'No resources added yet',
-                    style: TextStyle(
-                      color: AegisTheme.textPrimary,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    'Click "Add Resource" to define what belongs to this workspace.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: AegisTheme.textSecondary,
-                      fontSize: 13,
-                    ),
-                  ),
-                ],
+              Text(
+                'Drag handle to reorder',
+                style: TextStyle(fontSize: 11, color: AegisTheme.textSecondary.withValues(alpha: 0.7)),
               ),
-            )
-          else
-            ReorderableListView.builder(
-              buildDefaultDragHandles: false,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: _resources.length,
-              onReorder: (oldIndex, newIndex) {
-                setState(() {
-                  if (newIndex > oldIndex) {
-                    newIndex -= 1;
-                  }
-                  final item = _resources.removeAt(oldIndex);
-                  _resources.insert(newIndex, item);
-                  _isDirty = true;
-                });
-              },
-              itemBuilder: (context, index) {
-                final resource = _resources[index];
-                return Container(
-                  key: ValueKey(resource.id),
-                  margin: const EdgeInsets.only(bottom: 8.0),
-                  padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 10.0),
-                  decoration: BoxDecoration(
-                    color: AegisTheme.background,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.white10),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ReorderableListView.builder(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            buildDefaultDragHandles: false,
+            itemCount: _resources.length,
+            onReorder: (oldIndex, newIndex) {
+              setState(() {
+                if (newIndex > oldIndex) newIndex -= 1;
+                final item = _resources.removeAt(oldIndex);
+                _resources.insert(newIndex, item);
+                _isDirty = true;
+              });
+            },
+            itemBuilder: (context, index) {
+              final resource = _resources[index];
+              return Container(
+                key: ValueKey(resource.id),
+                padding: const EdgeInsets.symmetric(vertical: 12.0),
+                decoration: BoxDecoration(
+                  color: AegisTheme.background,
+                  border: Border(
+                    bottom: BorderSide(color: Colors.white.withValues(alpha: 0.06)),
                   ),
-                  child: Row(
-                    children: [
-                      ReorderableDragStartListener(
-                        index: index,
-                        child: const MouseRegion(
-                          cursor: SystemMouseCursors.grab,
-                          child: Padding(
-                            padding: EdgeInsets.only(right: 10.0),
-                            child: Icon(Icons.drag_handle, color: AegisTheme.textSecondary, size: 20),
+                ),
+                child: Row(
+                  children: [
+                    ReorderableDragStartListener(
+                      index: index,
+                      child: MouseRegion(
+                        cursor: SystemMouseCursors.grab,
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 12.0),
+                          child: Icon(
+                            Icons.drag_indicator,
+                            color: AegisTheme.textSecondary.withValues(alpha: 0.6),
+                            size: 18,
                           ),
                         ),
                       ),
-                      Container(
-                        width: 22,
-                        height: 22,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: AegisTheme.aegisBlue.withValues(alpha: 0.2),
-                          borderRadius: BorderRadius.circular(11),
-                          border: Border.all(color: AegisTheme.aegisBlue.withValues(alpha: 0.5)),
+                    ),
+                    SizedBox(
+                      width: 22,
+                      child: Text(
+                        '${index + 1}',
+                        style: const TextStyle(
+                          color: AegisTheme.textSecondary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          fontFeatures: [FontFeature.tabularFigures()],
                         ),
-                        child: Text(
-                          '${index + 1}',
-                          style: const TextStyle(
-                            color: AegisTheme.aegisBlue,
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      width: 30,
+                      height: 30,
+                      decoration: BoxDecoration(
+                        color: AegisTheme.surface,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                      ),
+                      child: Icon(
+                        _getResourceIcon(resource),
+                        color: AegisTheme.aegisBlue,
+                        size: 16,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            resource.name,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                              color: AegisTheme.textPrimary,
+                            ),
+                            overflow: TextOverflow.ellipsis,
                           ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Container(
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          color: AegisTheme.surface,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Icon(
-                          _getResourceIcon(resource),
-                          color: AegisTheme.aegisBlue,
-                          size: 16,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              resource.name,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w500,
-                                color: AegisTheme.textPrimary,
-                              ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _getContextSummary(resource),
+                            style: GoogleFonts.ibmPlexMono(
+                              fontSize: 11,
+                              color: AegisTheme.textSecondary,
                             ),
-                            const SizedBox(height: 2),
-                            Text(
-                              _getContextSummary(resource),
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: AegisTheme.textSecondary,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
-                        ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
                       ),
-                      IconButton(
-                        tooltip: 'Edit Resource',
-                        icon: const Icon(Icons.edit_outlined, color: AegisTheme.aegisBlue, size: 18),
-                        onPressed: () => _editExistingResource(index),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 18),
-                        onPressed: () {
-                          setState(() {
-                            _resources.removeAt(index);
-                            _isDirty = true;
-                          });
-                        },
-                        splashRadius: 18,
-                        tooltip: 'Remove Resource',
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
-        ],
-      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton(
+                      tooltip: 'Edit resource',
+                      icon: const Icon(Icons.edit_outlined, color: AegisTheme.textSecondary, size: 17),
+                      onPressed: () => _editExistingResource(index),
+                      splashRadius: 16,
+                    ),
+                    IconButton(
+                      tooltip: 'Remove resource',
+                      icon: const Icon(Icons.delete_outline, color: AegisTheme.textSecondary, size: 17),
+                      onPressed: () {
+                        setState(() {
+                          _resources.removeAt(index);
+                          _isDirty = true;
+                        });
+                      },
+                      splashRadius: 16,
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 
