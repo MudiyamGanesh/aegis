@@ -57,11 +57,13 @@ class _AegisWindowFrameState extends State<AegisWindowFrame> {
       child: Container(
         decoration: BoxDecoration(
           color: frameColor,
-          borderRadius: _isMaximized ? null : BorderRadius.circular(12),
-          border: _isMaximized ? null : Border.all(color: Colors.white24, width: 1),
+          borderRadius: _isMaximized ? null : BorderRadius.circular(8),
+          border: _isMaximized
+              ? null
+              : Border.all(color: Colors.white.withValues(alpha: 0.12), width: 1),
         ),
         child: ClipRRect(
-          borderRadius: _isMaximized ? BorderRadius.zero : BorderRadius.circular(11),
+          borderRadius: _isMaximized ? BorderRadius.zero : BorderRadius.circular(7),
           child: Column(
             children: [
               _buildTitleBar(),
@@ -261,17 +263,17 @@ class _AegisTrafficDot extends StatelessWidget {
           onTap: onPressed,
           behavior: HitTestBehavior.opaque,
           child: SizedBox(
-            width: 20,
+            width: 22,
             height: 24,
             child: Center(
               child: Container(
-                width: 12,
-                height: 12,
+                width: 14,
+                height: 14,
                 decoration: BoxDecoration(
                   color: color,
                   shape: BoxShape.circle,
                   border: Border.all(
-                    color: Colors.black.withValues(alpha: 0.20),
+                    color: Colors.black.withValues(alpha: 0.22),
                     width: 0.5,
                   ),
                 ),
@@ -282,8 +284,8 @@ class _AegisTrafficDot extends StatelessWidget {
                     curve: Curves.easeOutCubic,
                     child: Icon(
                       icon,
-                      size: 8.5,
-                      color: const Color(0xC00B1220),
+                      size: 10,
+                      color: const Color(0xCC0B1220),
                     ),
                   ),
                 ),
