@@ -81,6 +81,22 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         system_channel_->InvokeMethod("onSessionUnlock", nullptr);
       }
       break;
+    case WM_POWERBROADCAST:
+      if ((wparam == PBT_APMRESUMESUSPEND || wparam == PBT_APMRESUMEAUTOMATIC) &&
+          system_channel_) {
+        system_channel_->InvokeMethod("onSessionUnlock", nullptr);
+      }
+      break;
+    case WM_APP + 1:
+      if (system_channel_) {
+        system_channel_->InvokeMethod("onShowLauncher", nullptr);
+      }
+      break;
+    case WM_APP + 2:
+      if (system_channel_) {
+        system_channel_->InvokeMethod("onSessionUnlock", nullptr);
+      }
+      break;
   }
 
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);

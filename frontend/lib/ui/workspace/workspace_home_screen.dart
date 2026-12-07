@@ -43,6 +43,9 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
       await _settings.showFromTray();
     };
     _settings.onWakePromptRequested = () async {
+      await windowManager.setMinimumSize(const Size(300, 140));
+      await windowManager.setResizable(false);
+      await windowManager.setAlwaysOnTop(true);
       await windowManager.setSize(const Size(320, 150));
       await windowManager.center();
       await _settings.showFromTray();

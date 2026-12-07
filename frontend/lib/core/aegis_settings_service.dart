@@ -20,6 +20,7 @@ class AegisSettingsService extends ChangeNotifier with TrayListener {
   bool _isTrayInitialized = false;
   bool _isWakePromptActive = false;
   bool _dismissedThisSession = false;
+  DateTime? _lastWakeAt;
 
   VoidCallback? onOpenLauncher;
   VoidCallback? onOpenSettings;
@@ -50,6 +51,8 @@ class AegisSettingsService extends ChangeNotifier with TrayListener {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'onSessionUnlock' && _wakeOnStartup) {
         triggerWakePrompt();
+      } else if (call.method == 'onShowLauncher') {
+        onOpenLauncher?.call();
       }
     });
     if (_wakeOnStartup) {
@@ -120,6 +123,11 @@ class AegisSettingsService extends ChangeNotifier with TrayListener {
   }
 
   void triggerWakePrompt() {
+    final now = DateTime.now();
+    if (_lastWakeAt != null && now.difference(_lastWakeAt!) < const Duration(seconds: 3)) {
+      return;
+    }
+    _lastWakeAt = now;
     _isWakePromptActive = true;
     notifyListeners();
     onWakePromptRequested?.call();
@@ -201,6 +209,8 @@ class AegisSettingsService extends ChangeNotifier with TrayListener {
   }
 
   Future<void> hideToTray() async {
+    _isWakePromptActive = false;
+    notifyListeners();
     await windowManager.hide();
   }
 
