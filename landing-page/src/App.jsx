@@ -518,23 +518,23 @@ export default function App() {
                   For developers and contributors
                 </h2>
                 <p className="mt-3 text-base leading-relaxed text-white/65">
-                  Aegis separates its Flutter desktop client from its Python FastAPI orchestration
-                  engine. Run both locally from source, extend providers, or inspect workspace YAML
-                  profiles directly.
+                  Aegis runs as a unified single-process Windows desktop application with a native
+                  Dart orchestration engine, pre-launch PC health checks, and a transparent
+                  step-timeline overlay.
                 </p>
 
                 <div className="mt-6 space-y-3 text-sm text-white/75">
                   <div className="flex items-center gap-3">
                     <Box className="h-4 w-4 text-[#4F7CFE]" />
-                    <span>FastAPI + Uvicorn + WebSocket event streaming</span>
+                    <span>Single-process native Windows engine (no background server)</span>
                   </div>
                   <div className="flex items-center gap-3">
                     <AppWindow className="h-4 w-4 text-[#4F7CFE]" />
-                    <span>Flutter Windows desktop client with translucent overlay</span>
+                    <span>Transparent step-timeline execution overlay with RAM/CPU gating</span>
                   </div>
                   <div className="flex items-center gap-3">
                     <ShieldCheck className="h-4 w-4 text-[#4F7CFE]" />
-                    <span>285+ backend tests and self-contained category suite</span>
+                    <span>Strict context eligibility &amp; idempotent window focus</span>
                   </div>
                 </div>
               </div>
@@ -598,9 +598,8 @@ export default function App() {
                     Download Aegis for Windows
                   </h2>
                   <p className="mt-3 text-base text-white/65">
-                    Includes the desktop UI and bundled Python orchestration backend
-                    (aegis-backend.exe). Install on any Windows 10 or 11 machine with zero external
-                    dependencies.
+                    Single-process native Windows installer with zero external dependencies. Install
+                    on any Windows 10 or 11 machine and launch workspaces in one click.
                   </p>
                 </div>
 

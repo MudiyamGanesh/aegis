@@ -110,7 +110,7 @@ sequenceDiagram
 
 1. Download **[Aegis-Setup.exe](https://github.com/MudiyamGanesh/aegis/releases/download/v1.0.0/Aegis-Setup.exe)** from the [v1.0.0 Release](https://github.com/MudiyamGanesh/aegis/releases/tag/v1.0.0).
 2. Run the installer and launch **Aegis** from the Start Menu or Desktop shortcut.
-3. *(No separate Python or Flutter installation is required—`aegis-backend.exe` is bundled and starts automatically.)*
+3. *(Single-process native Windows executable—no separate Python or Flutter installation required.)*
 
 ---
 
@@ -198,6 +198,16 @@ aegis/
 ├── LICENSE          # MIT License
 └── README.md
 ```
+
+---
+
+## Code Signing Policy
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- **Committers & Reviewers:** [MudiyamGanesh](https://github.com/MudiyamGanesh)
+- **Approvers:** [MudiyamGanesh](https://github.com/MudiyamGanesh)
+- **Privacy Policy:** Aegis runs 100% locally on the user's machine. Workspace configurations are stored locally in `%APPDATA%\Aegis\Workspaces` and no telemetry, credentials, or workspace data are transmitted to external servers.
 
 ---
 

@@ -1,0 +1,71 @@
+name: Build and Release Aegis
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows Installer
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install Flutter dependencies
+        working-directory: frontend
+        run: flutter pub get
+
+      - name: Analyze Flutter code
+        working-directory: frontend
+        run: flutter analyze lib/core/native_engine.dart lib/ui/window/aegis_window_frame.dart lib/ui/window/aegis_window_service.dart lib/ui/workspace/workspace_home_screen.dart lib/ui/workspace/workspace_editor_screen.dart lib/ui/workspace/workspace_execution_screen.dart
+
+      - name: Build Windows Release
+        working-directory: frontend
+        run: flutter build windows --release
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Compile Aegis-Setup.exe
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "installer\aegis.iss"
+
+      - name: Upload Unsigned Release Artifact (SignPath input)
+        uses: actions/upload-artifact@v4
+        with:
+          name: aegis-windows-unsigned
+          path: |
+            dist/Aegis-Setup.exe
+            frontend/build/windows/x64/runner/Release/frontend.exe
+
+      # Once SignPath Foundation approves MudiyamGanesh/aegis and SIGNPATH_API_TOKEN is set:
+      # - name: Submit signing request to SignPath
+      #   uses: signpath/github-action-submit-signing-request@v1
+      #   with:
+      #     api-token: '${{ secrets.SIGNPATH_API_TOKEN }}'
+      #     organization-id: '${{ vars.SIGNPATH_ORGANIZATION_ID }}'
+      #     project-slug: 'aegis'
+      #     signing-policy-slug: 'release-signing'
+      #     github-artifact-id: '${{ steps.upload-unsigned.outputs.artifact-id }}'
+      #     wait-for-completion: true
+      #     output-artifact-directory: 'dist-signed'
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Aegis-Setup.exe
+          generate_release_notes: true
