@@ -1,13 +1,27 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../core/theme.dart';
-import '../window/aegis_window_frame.dart';
 import '../window/aegis_window_service.dart';
 import 'models/workspace_models.dart';
 import 'repository/workspace_repository.dart';
+
+enum _StepStatus { pending, active, completed, skipped, failed }
+
+class _ExecutionStep {
+  final String id;
+  final String name;
+  _StepStatus status = _StepStatus.pending;
+  String subtitle = 'Waiting...';
+
+  _ExecutionStep({
+    required this.id,
+    required this.name,
+  });
+}
 
 class WorkspaceExecutionScreen extends StatefulWidget {
   final Workspace workspace;
@@ -24,31 +38,22 @@ class WorkspaceExecutionScreen extends StatefulWidget {
 class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen>
     with SingleTickerProviderStateMixin {
   final WorkspaceRepository _repository = WorkspaceRepository();
-  late final AnimationController _transferAnim;
+  final List<_ExecutionStep> _steps = [];
+  late final AnimationController _spinnerController;
 
-  bool _isRunning = true;
   bool _isComplete = false;
   bool _isSuccess = false;
-
-  int _totalResources = 0;
-  int _currentIndex = 0;
-  String _currentResourceName = 'Initializing';
-  String _currentReason = 'Preparing workspace resources...';
-  String _currentEffect = 'Checking PC memory & CPU...';
-  String _freeRamText = '--';
-  String _cpuText = '--';
   String? _failureReason;
 
-  // Health gate pause state
   Map<String, dynamic>? _pendingHealthGate;
   Completer<String>? _healthGateCompleter;
 
   @override
   void initState() {
     super.initState();
-    _transferAnim = AnimationController(
+    _spinnerController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1100),
+      duration: const Duration(milliseconds: 950),
     )..repeat();
     _initAndStart();
   }
@@ -58,45 +63,41 @@ class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen>
     if (_healthGateCompleter != null && !_healthGateCompleter!.isCompleted) {
       _healthGateCompleter!.complete('stop');
     }
-    _transferAnim.dispose();
+    _spinnerController.dispose();
     super.dispose();
   }
 
   Future<void> _initAndStart() async {
     setState(() {
-      _isRunning = true;
       _isComplete = false;
       _isSuccess = false;
       _failureReason = null;
       _pendingHealthGate = null;
-      _currentIndex = 0;
-      _totalResources = widget.workspace.resources.length;
-      _currentResourceName = 'Initializing';
-      _currentReason = 'Loading workspace configuration...';
-      _currentEffect = 'Checking PC memory & CPU...';
+      _steps.clear();
+      for (final res in widget.workspace.resources) {
+        _steps.add(_ExecutionStep(id: res.id, name: res.name));
+      }
     });
 
-    if (!_transferAnim.isAnimating) {
-      _transferAnim.repeat();
+    if (!_spinnerController.isAnimating) {
+      _spinnerController.repeat();
     }
 
     try {
       final fullWorkspace = await _repository.getWorkspace(widget.workspace.id);
       if (!mounted) return;
 
-      final idToIndex = <String, int>{};
-      for (var i = 0; i < fullWorkspace.resources.length; i++) {
-        idToIndex[fullWorkspace.resources[i].id] = i + 1;
-      }
-
       setState(() {
-        _totalResources = fullWorkspace.resources.length;
+        _steps.clear();
+        for (final res in fullWorkspace.resources) {
+          _steps.add(_ExecutionStep(id: res.id, name: res.name));
+        }
       });
 
       final result = await _repository.executeWorkspace(
         fullWorkspace.id,
         onEvent: (event) {
-          if (mounted) _handleEvent(event, idToIndex);
+          if (mounted) _handleEvent(event);
         },
         onHealthGate: (healthInfo) async {
           if (!mounted) return 'stop';
@@ -119,30 +120,41 @@ class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen>
 
       final status = (result['status'] ?? 'failed').toString().toLowerCase();
       final isOk = status == 'success' || status == 'ready';
+      final resourceResults = result['resource_results'] as Map<String, dynamic>? ?? {};
+
       String? err;
-      if (!isOk) {
-        final resResults = result['resource_results'] as Map<String, dynamic>? ?? {};
-        for (final entry in resResults.values) {
-          if (entry is Map && entry['status'] == 'failed') {
-            err = entry['message']?.toString();
-            break;
+      setState(() {
+        for (final entry in resourceResults.entries) {
+          final rId = entry.key;
+          final rData = entry.value as Map<String, dynamic>;
+          final rStatus = (rData['status'] ?? '').toString().toLowerCase();
+          final rMsg = (rData['message'] ?? '').toString();
+          final idx = _steps.indexWhere((s) => s.id == rId);
+          if (idx >= 0) {
+            if (rStatus == 'success') {
+              _steps[idx].status = _StepStatus.completed;
+              if (_steps[idx].subtitle.startsWith('Waiting')) {
+                _steps[idx].subtitle = rMsg.isNotEmpty ? rMsg : 'Ready';
+              }
+            } else if (rStatus == 'skipped') {
+              _steps[idx].status = _StepStatus.skipped;
+              _steps[idx].subtitle = rMsg.isNotEmpty ? rMsg : 'Skipped';
+            } else {
+              _steps[idx].status = _StepStatus.failed;
+              _steps[idx].subtitle = rMsg.isNotEmpty ? rMsg : 'Failed';
+              err ??= rMsg;
+            }
           }
         }
-        err ??= 'One or more resources failed or stopped.';
-      }
-
-      _transferAnim.stop();
-      setState(() {
-        _isRunning = false;
         _isComplete = true;
         _isSuccess = isOk;
-        _failureReason = err;
+        _failureReason = isOk ? null : (err ?? 'One or more resources failed or stopped.');
       });
+      _spinnerController.stop();
     } catch (e) {
       if (!mounted) return;
-      _transferAnim.stop();
+      _spinnerController.stop();
       setState(() {
-        _isRunning = false;
         _isComplete = true;
         _isSuccess = false;
         _failureReason = e.toString().replaceFirst('Exception: ', '');
@@ -150,43 +162,50 @@ class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen>
     }
   }
 
-  void _handleEvent(Map<String, dynamic> event, Map<String, int> idToIndex) {
+  void _handleEvent(Map<String, dynamic> event) {
     final type = (event['type'] ?? '').toString();
     final data = event['data'] as Map<String, dynamic>? ?? {};
     final resId = (data['resource_id'] ?? '').toString();
-    final resName = (data['resource_name'] ?? '').toString();
+    if (resId.isEmpty) return;
+
+    final idx = _steps.indexWhere((s) => s.id == resId);
+    if (idx < 0) return;
 
     setState(() {
-      if (resId.isNotEmpty && idToIndex.containsKey(resId)) {
-        _currentIndex = idToIndex[resId]!;
-      }
-      if (resName.isNotEmpty) {
-        _currentResourceName = resName;
-      }
-
+      final step = _steps[idx];
       switch (type) {
+        case 'RESOURCE_STARTING':
+          step.status = _StepStatus.active;
+          step.subtitle = 'Checking PC health...';
+          break;
         case 'RESOURCE_HEALTH_CHECK':
+          step.status = _StepStatus.active;
           final freeMb = (data['free_ram_mb'] as num?)?.toInt() ?? 0;
           final cpu = (data['cpu_percent'] as num?)?.toInt() ?? 0;
-          _freeRamText = freeMb > 0 ? '${(freeMb / 1024).toStringAsFixed(1)} GB free' : 'RAM ok';
-          _cpuText = '$cpu% CPU';
-          _currentReason = (data['reason'] ?? 'Starting $resName').toString();
-          _currentEffect = (data['effect'] ?? '').toString();
+          final reason = (data['reason'] ?? '').toString();
+          final health = freeMb > 0
+              ? '${(freeMb / 1024).toStringAsFixed(1)} GB free · $cpu% CPU'
+              : '$cpu% CPU';
+          step.subtitle = reason.isNotEmpty ? '$reason · $health' : health;
           break;
         case 'RESOURCE_EXECUTING':
-          _currentReason = 'Launching $resName...';
+          step.status = _StepStatus.active;
           break;
         case 'RESOURCE_SKIPPED_EXECUTION':
-          _currentReason = 'Already open — focused window';
-          break;
-        case 'RESOURCE_VERIFYING':
-          _currentReason = 'Verifying $resName...';
+          step.status = _StepStatus.active;
+          step.subtitle = 'Already open — focused window';
           break;
         case 'RESOURCE_READY':
-          _currentReason = '$resName ready';
+          step.status = _StepStatus.completed;
+          break;
+        case 'RESOURCE_SKIPPED':
+          step.status = _StepStatus.skipped;
+          step.subtitle = (data['reason'] ?? 'Skipped').toString();
           break;
         case 'RESOURCE_FAILED':
-          _failureReason = (data['reason'] ?? 'Execution failed').toString();
+          step.status = _StepStatus.failed;
+          step.subtitle = (data['reason'] ?? 'Execution failed').toString();
+          _failureReason = step.subtitle;
           break;
       }
     });
@@ -200,68 +219,36 @@ class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen>
 
   @override
   Widget build(BuildContext context) {
-    return AegisWindowFrame(
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 220),
-              child: _buildCardBody(),
-            ),
-          ),
+    // Pure transparent window: no AegisWindowFrame, no top bar, no logo, no borders.
+    return Material(
+      color: Colors.transparent,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: _buildContent(),
         ),
       ),
     );
   }
 
-  Widget _buildCardBody() {
-    // 1. Health Gate Warning Pause
+  Widget _buildContent() {
     if (_pendingHealthGate != null) {
-      return _buildGlassCard(
-        key: const ValueKey('health-gate'),
+      return _buildBackdrop(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: const BoxDecoration(
-                    color: AegisTheme.aegisBlue,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text(
-                    'PC Health Warning',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: AegisTheme.textPrimary,
-                    ),
-                  ),
-                ),
-                Text(
-                  '$_currentIndex / $_totalResources',
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    color: AegisTheme.textSecondary,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
             Text(
-              'Before starting $_currentResourceName:',
-              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: AegisTheme.textPrimary),
+              'PC Health Warning · ${_pendingHealthGate!['resource_name'] ?? ''}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFFF1F5F9),
+              ),
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 6),
             Text(
               (_pendingHealthGate!['warning_reason'] ?? 'System resources are low.').toString(),
               style: const TextStyle(fontSize: 12, color: AegisTheme.aegisBlue),
@@ -269,7 +256,7 @@ class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen>
             const SizedBox(height: 4),
             Text(
               (_pendingHealthGate!['effect'] ?? '').toString(),
-              style: GoogleFonts.ibmPlexMono(fontSize: 11, color: AegisTheme.textSecondary),
+              style: GoogleFonts.ibmPlexMono(fontSize: 11, color: Colors.white60),
             ),
             const SizedBox(height: 16),
             Row(
@@ -277,26 +264,21 @@ class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen>
               children: [
                 TextButton(
                   onPressed: () => _resolveHealthGate('stop'),
-                  style: TextButton.styleFrom(foregroundColor: AegisTheme.textSecondary),
+                  style: TextButton.styleFrom(foregroundColor: Colors.white60),
                   child: const Text('Stop', style: TextStyle(fontSize: 12)),
                 ),
                 const SizedBox(width: 6),
-                OutlinedButton(
+                TextButton(
                   onPressed: () => _resolveHealthGate('skip'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AegisTheme.textPrimary,
-                    side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  ),
+                  style: TextButton.styleFrom(foregroundColor: const Color(0xFFF1F5F9)),
                   child: const Text('Skip', style: TextStyle(fontSize: 12)),
                 ),
                 const SizedBox(width: 8),
                 ElevatedButton(
                   onPressed: () => _resolveHealthGate('proceed'),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: AegisTheme.aegisBlue,
-                    foregroundColor: Colors.white,
+                    backgroundColor: const Color(0xFFF1F5F9),
+                    foregroundColor: const Color(0xFF111317),
                     elevation: 0,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -310,51 +292,37 @@ class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen>
       );
     }
 
-    // 2. Failure / Stopped State (Title & Relaunch only appear here)
+    // Failure / Stopped: reveal Workspace Title + Relaunch
     if (_isComplete && !_isSuccess) {
-      return _buildGlassCard(
-        key: const ValueKey('failed-card'),
+      return _buildBackdrop(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                const Icon(Icons.error_outline, size: 17, color: AegisTheme.aegisBlue),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    widget.workspace.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: AegisTheme.textPrimary,
-                    ),
-                  ),
-                ),
-              ],
+            Text(
+              widget.workspace.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFFF1F5F9),
+              ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             Text(
               _failureReason ?? 'Execution stopped or failed.',
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12, color: AegisTheme.textSecondary),
+              style: const TextStyle(fontSize: 12, color: Colors.white60),
             ),
             const SizedBox(height: 16),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                OutlinedButton(
+                TextButton(
                   onPressed: () => AegisWindowService.instance.popToLauncher(context),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AegisTheme.textPrimary,
-                    side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  ),
+                  style: TextButton.styleFrom(foregroundColor: Colors.white70),
                   child: const Text('Home', style: TextStyle(fontSize: 12)),
                 ),
                 const SizedBox(width: 8),
@@ -363,8 +331,8 @@ class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen>
                   icon: const Icon(Icons.refresh, size: 15),
                   label: const Text('Relaunch', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: AegisTheme.aegisBlue,
-                    foregroundColor: Colors.white,
+                    backgroundColor: const Color(0xFFF1F5F9),
+                    foregroundColor: const Color(0xFF111317),
                     elevation: 0,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -377,58 +345,32 @@ class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen>
       );
     }
 
-    // 3. Post-Execution Confirmation Pop-up
+    // Post-execution pop-up after all steps complete
     if (_isComplete && _isSuccess) {
-      return _buildGlassCard(
-        key: const ValueKey('complete-popup'),
+      return _buildBackdrop(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                Container(
-                  width: 24,
-                  height: 24,
-                  decoration: BoxDecoration(
-                    color: AegisTheme.aegisBlue.withValues(alpha: 0.16),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(Icons.check, size: 14, color: AegisTheme.aegisBlue),
-                ),
-                const SizedBox(width: 10),
-                const Expanded(
-                  child: Text(
-                    'All resources ready',
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      color: AegisTheme.textPrimary,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
+            Flexible(child: _buildTimeline()),
+            const SizedBox(height: 14),
             const Text(
               'Do you still want Aegis to open/edit workspace?',
               style: TextStyle(
-                fontSize: 13,
-                color: AegisTheme.textSecondary,
-                height: 1.4,
+                fontSize: 12.5,
+                color: Color(0xFFE2E8F0),
+                fontWeight: FontWeight.w500,
               ),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 10),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                OutlinedButton(
+                TextButton(
                   onPressed: () => windowManager.close(),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AegisTheme.textSecondary,
-                    side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                  style: TextButton.styleFrom(
+                    foregroundColor: Colors.white60,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   ),
                   child: const Text('No, close', style: TextStyle(fontSize: 12)),
                 ),
@@ -436,11 +378,11 @@ class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen>
                 ElevatedButton(
                   onPressed: () => AegisWindowService.instance.popToLauncher(context),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: AegisTheme.aegisBlue,
-                    foregroundColor: Colors.white,
+                    backgroundColor: const Color(0xFFF1F5F9),
+                    foregroundColor: const Color(0xFF111317),
                     elevation: 0,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                   ),
                   child: const Text('Yes', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                 ),
@@ -451,175 +393,194 @@ class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen>
       );
     }
 
-    // 4. Active Execution: Kokonut UI "Currency Transfer" Animated Card (Flutter Port)
-    return _buildGlassCard(
-      key: const ValueKey('transfer-progress'),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Top status pill + step counter
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: AegisTheme.aegisBlue.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Text(
-                  _isRunning ? 'Executing' : 'Done',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: AegisTheme.aegisBlue,
-                  ),
-                ),
-              ),
-              const Spacer(),
-              Text(
-                '$_currentIndex / ${_totalResources > 0 ? _totalResources : 1}',
-                style: GoogleFonts.ibmPlexMono(
-                  fontSize: 11.5,
-                  color: AegisTheme.textSecondary,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
+    // Active Execution: exact vertical step-timeline (no boxes, no header)
+    return _buildBackdrop(
+      child: _buildTimeline(),
+    );
+  }
 
-          // From Node: Active Resource & Reason
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.03),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _currentResourceName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                    color: AegisTheme.textPrimary,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  _currentReason,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 11.5, color: AegisTheme.textSecondary),
-                ),
-              ],
-            ),
-          ),
+  Widget _buildTimeline() {
+    return ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: List.generate(_steps.length, (index) {
+            final step = _steps[index];
+            final isLast = index == _steps.length - 1;
+            final isCompleted = step.status == _StepStatus.completed || step.status == _StepStatus.skipped;
+            final isActive = step.status == _StepStatus.active;
+            final isFailed = step.status == _StepStatus.failed;
 
-          // Animated Transfer Connector
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Container(height: 1, color: Colors.white.withValues(alpha: 0.08)),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  child: AnimatedBuilder(
-                    animation: _transferAnim,
-                    builder: (context, _) {
-                      final offset = (_transferAnim.value * 4) - 2;
-                      return Transform.translate(
-                        offset: Offset(0, offset),
-                        child: const Icon(
-                          Icons.arrow_downward_rounded,
-                          size: 16,
-                          color: AegisTheme.aegisBlue,
-                        ),
-                      );
-                    },
+            return IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    width: 24,
+                    child: Column(
+                      children: [
+                        _buildStepCircle(step.status),
+                        if (!isLast)
+                          Expanded(
+                            child: Container(
+                              width: 1.5,
+                              margin: const EdgeInsets.symmetric(vertical: 3),
+                              color: isCompleted
+                                  ? const Color(0xFFF1F5F9)
+                                  : Colors.white.withValues(alpha: 0.14),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
-                ),
-                Expanded(
-                  child: Container(height: 1, color: Colors.white.withValues(alpha: 0.08)),
-                ),
-              ],
-            ),
-          ),
-
-          // To Node: Live PC Health, RAM & Calculated Effect
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.03),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Text(
-                      'PC Health',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: AegisTheme.textPrimary,
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.only(bottom: isLast ? 0 : 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            step.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: (isCompleted || isActive || isFailed)
+                                  ? const Color(0xFFF8FAFC)
+                                  : Colors.white.withValues(alpha: 0.38),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            step.subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: isActive
+                                  ? Colors.white.withValues(alpha: 0.72)
+                                  : Colors.white.withValues(alpha: 0.45),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    const Spacer(),
-                    Text(
-                      '$_freeRamText · $_cpuText',
-                      style: GoogleFonts.ibmPlexMono(
-                        fontSize: 11,
-                        color: AegisTheme.aegisBlue,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  _currentEffect,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.ibmPlexMono(
-                    fontSize: 11,
-                    color: AegisTheme.textSecondary,
                   ),
-                ),
-              ],
-            ),
-          ),
-        ],
+                ],
+              ),
+            );
+          }),
+        ),
       ),
     );
   }
 
-  Widget _buildGlassCard({required Key key, required Widget child}) {
-    return Container(
-      key: key,
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: const Color(0xFF0B1220).withValues(alpha: 0.92),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.10), width: 1),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.45),
-            blurRadius: 18,
-            offset: const Offset(0, 6),
+  Widget _buildStepCircle(_StepStatus status) {
+    switch (status) {
+      case _StepStatus.completed:
+      case _StepStatus.skipped:
+        return Container(
+          width: 20,
+          height: 20,
+          decoration: const BoxDecoration(
+            color: Color(0xFFF1F5F9),
+            shape: BoxShape.circle,
           ),
-        ],
+          child: const Icon(
+            Icons.check_rounded,
+            size: 13,
+            color: Color(0xFF111317),
+          ),
+        );
+      case _StepStatus.active:
+        return AnimatedBuilder(
+          animation: _spinnerController,
+          builder: (context, _) {
+            return CustomPaint(
+              size: const Size.square(20),
+              painter: _SpinningArcPainter(progress: _spinnerController.value),
+            );
+          },
+        );
+      case _StepStatus.failed:
+        return Container(
+          width: 20,
+          height: 20,
+          decoration: BoxDecoration(
+            color: Colors.redAccent.withValues(alpha: 0.9),
+            shape: BoxShape.circle,
+          ),
+          child: const Icon(
+            Icons.close_rounded,
+            size: 13,
+            color: Colors.white,
+          ),
+        );
+      case _StepStatus.pending:
+        return Container(
+          width: 20,
+          height: 20,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.18),
+              width: 1.5,
+            ),
+          ),
+        );
+    }
+  }
+
+  Widget _buildBackdrop({required Widget child}) {
+    // Borderless soft dark scrim so text stays legible over light apps with zero window border line
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+      decoration: BoxDecoration(
+        color: const Color(0xFF111317).withValues(alpha: 0.90),
+        borderRadius: BorderRadius.circular(12),
       ),
       child: child,
     );
   }
+}
+
+class _SpinningArcPainter extends CustomPainter {
+  final double progress;
+  const _SpinningArcPainter({required this.progress});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = (size.width - 2) / 2;
+
+    final trackPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.16)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6;
+    canvas.drawCircle(center, radius, trackPaint);
+
+    final arcPaint = Paint()
+      ..color = const Color(0xFFF1F5F9)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.0
+      ..strokeCap = StrokeCap.round;
+
+    final startAngle = progress * 2 * math.pi;
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      startAngle,
+      math.pi * 0.65,
+      false,
+      arcPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _SpinningArcPainter oldDelegate) =>
+      oldDelegate.progress != progress;
 }

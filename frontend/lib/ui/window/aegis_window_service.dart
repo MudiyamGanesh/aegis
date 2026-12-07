@@ -42,8 +42,10 @@ class AegisWindowService extends ChangeNotifier with WindowListener {
 
   /// Synchronize initial window state from OS window manager.
   Future<void> syncState() async {
+    if (_isTransitioning || _currentMode == AegisWindowMode.execution) return;
     try {
       _isMaximized = await windowManager.isMaximized();
+      if (_currentMode == AegisWindowMode.execution) return;
       if (_isMaximized) {
         _currentMode = AegisWindowMode.management;
       } else {
@@ -152,6 +154,8 @@ class AegisWindowService extends ChangeNotifier with WindowListener {
 
     return await Navigator.of(context).push<T>(
       PageRouteBuilder<T>(
+        opaque: false,
+        barrierColor: Colors.transparent,
         pageBuilder: (context, animation, secondaryAnimation) => screen,
         transitionsBuilder: (context, animation, secondaryAnimation, child) {
           return FadeTransition(opacity: animation, child: child);
@@ -179,6 +183,8 @@ class AegisWindowService extends ChangeNotifier with WindowListener {
     // 2. Navigate with smooth fade (avoids sliding/jumping of static window chrome)
     return await Navigator.of(context).push<T>(
       PageRouteBuilder<T>(
+        opaque: false,
+        barrierColor: Colors.transparent,
         pageBuilder: (context, animation, secondaryAnimation) => screen,
         transitionsBuilder: (context, animation, secondaryAnimation, child) {
           return FadeTransition(opacity: animation, child: child);

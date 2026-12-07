@@ -217,7 +217,13 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return AegisWindowFrame(
+    return ListenableBuilder(
+      listenable: AegisWindowService.instance,
+      builder: (context, _) {
+        if (AegisWindowService.instance.isExecutionMode) {
+          return const SizedBox.shrink();
+        }
+        return AegisWindowFrame(
       isLauncher: true,
       child: Scaffold(
         backgroundColor: Colors.transparent,
@@ -270,6 +276,8 @@ class _WorkspaceHomeScreenState extends State<WorkspaceHomeScreen> {
           ),
         ),
       ),
+    );
+      },
     );
   }
 
