@@ -1,37 +1,13 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:window_manager/window_manager.dart';
 
 import '../../core/theme.dart';
 import '../window/aegis_window_frame.dart';
 import '../window/aegis_window_service.dart';
 import 'models/workspace_models.dart';
 import 'repository/workspace_repository.dart';
-
-enum _ResourcePhase {
-  pending,
-  starting,
-  detecting,
-  executing,
-  verifying,
-  ready,
-  skipped,
-  failed,
-}
-
-class _ResourceLiveState {
-  final String id;
-  final String name;
-  _ResourcePhase phase;
-  String message;
-
-  _ResourceLiveState({
-    required this.id,
-    required this.name,
-    this.phase = _ResourcePhase.pending,
-    this.message = 'Waiting...',
-  });
-}
 
 class WorkspaceExecutionScreen extends StatefulWidget {
   final Workspace workspace;
@@ -45,22 +21,45 @@ class WorkspaceExecutionScreen extends StatefulWidget {
   State<WorkspaceExecutionScreen> createState() => _WorkspaceExecutionScreenState();
 }
 
-class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen> {
+class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen>
+    with SingleTickerProviderStateMixin {
   final WorkspaceRepository _repository = WorkspaceRepository();
-  final List<_ResourceLiveState> _resources = [];
-  final List<String> _eventLogs = [];
+  late final AnimationController _transferAnim;
 
   bool _isRunning = true;
   bool _isComplete = false;
   bool _isSuccess = false;
-  bool _showEventLogs = false;
-  String _overallStatus = 'Initializing execution...';
-  String? _errorMessage;
+
+  int _totalResources = 0;
+  int _currentIndex = 0;
+  String _currentResourceName = 'Initializing';
+  String _currentReason = 'Preparing workspace resources...';
+  String _currentEffect = 'Checking PC memory & CPU...';
+  String _freeRamText = '--';
+  String _cpuText = '--';
+  String? _failureReason;
+
+  // Health gate pause state
+  Map<String, dynamic>? _pendingHealthGate;
+  Completer<String>? _healthGateCompleter;
 
   @override
   void initState() {
     super.initState();
+    _transferAnim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    )..repeat();
     _initAndStart();
+  }
+
+  @override
+  void dispose() {
+    if (_healthGateCompleter != null && !_healthGateCompleter!.isCompleted) {
+      _healthGateCompleter!.complete('stop');
+    }
+    _transferAnim.dispose();
+    super.dispose();
   }
 
   Future<void> _initAndStart() async {
@@ -68,344 +67,559 @@ class _WorkspaceExecutionScreenState extends State<WorkspaceExecutionScreen> {
       _isRunning = true;
       _isComplete = false;
       _isSuccess = false;
-      _errorMessage = null;
-      _overallStatus = 'Loading workspace resources...';
-      _resources.clear();
-      _eventLogs.clear();
+      _failureReason = null;
+      _pendingHealthGate = null;
+      _currentIndex = 0;
+      _totalResources = widget.workspace.resources.length;
+      _currentResourceName = 'Initializing';
+      _currentReason = 'Loading workspace configuration...';
+      _currentEffect = 'Checking PC memory & CPU...';
     });
+
+    if (!_transferAnim.isAnimating) {
+      _transferAnim.repeat();
+    }
 
     try {
       final fullWorkspace = await _repository.getWorkspace(widget.workspace.id);
       if (!mounted) return;
 
+      final idToIndex = <String, int>{};
+      for (var i = 0; i < fullWorkspace.resources.length; i++) {
+        idToIndex[fullWorkspace.resources[i].id] = i + 1;
+      }
+
       setState(() {
-        for (final res in fullWorkspace.resources) {
-          _resources.add(_ResourceLiveState(id: res.id, name: res.name));
-        }
-        _overallStatus = 'Workspace starting...';
+        _totalResources = fullWorkspace.resources.length;
       });
 
       final result = await _repository.executeWorkspace(
         fullWorkspace.id,
         onEvent: (event) {
-          if (mounted) _handleEvent(event);
+          if (mounted) _handleEvent(event, idToIndex);
+        },
+        onHealthGate: (healthInfo) async {
+          if (!mounted) return 'stop';
+          final completer = Completer<String>();
+          setState(() {
+            _pendingHealthGate = healthInfo;
+            _healthGateCompleter = completer;
+          });
+          final decision = await completer.future;
+          if (mounted) {
+            setState(() {
+              _pendingHealthGate = null;
+              _healthGateCompleter = null;
+            });
+          }
+          return decision;
         },
       );
       if (!mounted) return;
 
       final status = (result['status'] ?? 'failed').toString().toLowerCase();
       final isOk = status == 'success' || status == 'ready';
-      final resourceResults = result['resource_results'] as Map<String, dynamic>? ?? {};
+      String? err;
+      if (!isOk) {
+        final resResults = result['resource_results'] as Map<String, dynamic>? ?? {};
+        for (final entry in resResults.values) {
+          if (entry is Map && entry['status'] == 'failed') {
+            err = entry['message']?.toString();
+            break;
+          }
+        }
+        err ??= 'One or more resources failed or stopped.';
+      }
 
+      _transferAnim.stop();
       setState(() {
         _isRunning = false;
         _isComplete = true;
         _isSuccess = isOk;
-        _overallStatus = isOk ? 'Workspace READY' : 'Workspace FAILED';
-
-        for (final entry in resourceResults.entries) {
-          final rId = entry.key;
-          final rData = entry.value as Map<String, dynamic>;
-          final rStatus = (rData['status'] ?? '').toString().toLowerCase();
-          final rMsg = (rData['message'] ?? '').toString();
-          final rName = (rData['resource_name'] ?? rId).toString();
-
-          final idx = _resources.indexWhere((r) => r.id == rId);
-          final phase = rStatus == 'success'
-              ? _ResourcePhase.ready
-              : rStatus == 'skipped'
-                  ? _ResourcePhase.skipped
-                  : _ResourcePhase.failed;
-          if (idx >= 0) {
-            _resources[idx].phase = phase;
-            if (rMsg.isNotEmpty) _resources[idx].message = rMsg;
-          } else {
-            _resources.add(_ResourceLiveState(
-              id: rId,
-              name: rName,
-              phase: phase,
-              message: rMsg,
-            ));
-          }
-        }
+        _failureReason = err;
       });
-
-      _repository.recordRecentWorkspace(fullWorkspace.id);
     } catch (e) {
       if (!mounted) return;
+      _transferAnim.stop();
       setState(() {
         _isRunning = false;
         _isComplete = true;
         _isSuccess = false;
-        _errorMessage = e.toString();
-        _overallStatus = 'Execution failed';
+        _failureReason = e.toString().replaceFirst('Exception: ', '');
       });
     }
   }
 
-  void _handleEvent(Map<String, dynamic> event) {
+  void _handleEvent(Map<String, dynamic> event, Map<String, int> idToIndex) {
     final type = (event['type'] ?? '').toString();
     final data = event['data'] as Map<String, dynamic>? ?? {};
-    final resourceId = (data['resource_id'] ?? '').toString();
-    final resourceName = (data['resource_name'] ?? '').toString();
-    final reason = (data['reason'] ?? '').toString();
+    final resId = (data['resource_id'] ?? '').toString();
+    final resName = (data['resource_name'] ?? '').toString();
 
     setState(() {
-      _eventLogs.add(
-        '[$type] ${resourceName.isNotEmpty ? "$resourceName: " : ""}${reason.isNotEmpty ? reason : (data['status'] ?? '')}',
-      );
-
-      if (type == 'WORKSPACE_STARTING') {
-        _overallStatus = 'Workspace starting...';
-      } else if (type == 'WORKSPACE_READY') {
-        _overallStatus = 'Workspace READY';
-      } else if (type == 'WORKSPACE_FAILED') {
-        _overallStatus = 'Workspace FAILED';
+      if (resId.isNotEmpty && idToIndex.containsKey(resId)) {
+        _currentIndex = idToIndex[resId]!;
+      }
+      if (resName.isNotEmpty) {
+        _currentResourceName = resName;
       }
 
-      if (resourceId.isNotEmpty) {
-        final idx = _resources.indexWhere((r) => r.id == resourceId);
-        if (idx >= 0) {
-          final target = _resources[idx];
-          switch (type) {
-            case 'RESOURCE_STARTING':
-              target.phase = _ResourcePhase.starting;
-              target.message = 'Starting...';
-              break;
-            case 'RESOURCE_DETECTING':
-              target.phase = _ResourcePhase.detecting;
-              target.message = 'Detecting current state...';
-              break;
-            case 'RESOURCE_EXECUTING':
-              target.phase = _ResourcePhase.executing;
-              target.message = 'Launching resource...';
-              break;
-            case 'RESOURCE_SKIPPED_EXECUTION':
-              target.phase = _ResourcePhase.verifying;
-              target.message = reason.isNotEmpty ? reason : 'Already running; verifying...';
-              break;
-            case 'RESOURCE_VERIFYING':
-              target.phase = _ResourcePhase.verifying;
-              target.message = 'Verifying readiness...';
-              break;
-            case 'RESOURCE_READY':
-              target.phase = _ResourcePhase.ready;
-              target.message = 'Ready';
-              break;
-            case 'RESOURCE_SKIPPED':
-              target.phase = _ResourcePhase.skipped;
-              target.message = reason.isNotEmpty ? reason : 'Skipped';
-              break;
-            case 'RESOURCE_EXECUTION_BLOCKED':
-            case 'RESOURCE_FAILED':
-              target.phase = _ResourcePhase.failed;
-              target.message = reason.isNotEmpty ? reason : 'Failed';
-              break;
-          }
-        }
+      switch (type) {
+        case 'RESOURCE_HEALTH_CHECK':
+          final freeMb = (data['free_ram_mb'] as num?)?.toInt() ?? 0;
+          final cpu = (data['cpu_percent'] as num?)?.toInt() ?? 0;
+          _freeRamText = freeMb > 0 ? '${(freeMb / 1024).toStringAsFixed(1)} GB free' : 'RAM ok';
+          _cpuText = '$cpu% CPU';
+          _currentReason = (data['reason'] ?? 'Starting $resName').toString();
+          _currentEffect = (data['effect'] ?? '').toString();
+          break;
+        case 'RESOURCE_EXECUTING':
+          _currentReason = 'Launching $resName...';
+          break;
+        case 'RESOURCE_SKIPPED_EXECUTION':
+          _currentReason = 'Already open — focused window';
+          break;
+        case 'RESOURCE_VERIFYING':
+          _currentReason = 'Verifying $resName...';
+          break;
+        case 'RESOURCE_READY':
+          _currentReason = '$resName ready';
+          break;
+        case 'RESOURCE_FAILED':
+          _failureReason = (data['reason'] ?? 'Execution failed').toString();
+          break;
       }
     });
   }
 
-  Widget _buildStatusIcon(_ResourcePhase phase) {
-    switch (phase) {
-      case _ResourcePhase.pending:
-        return const Icon(Icons.schedule, size: 18, color: AegisTheme.textSecondary);
-      case _ResourcePhase.starting:
-      case _ResourcePhase.detecting:
-      case _ResourcePhase.executing:
-      case _ResourcePhase.verifying:
-        return const SizedBox(
-          width: 18,
-          height: 18,
-          child: CircularProgressIndicator(
-            strokeWidth: 2,
-            valueColor: AlwaysStoppedAnimation<Color>(AegisTheme.aegisBlue),
-          ),
-        );
-      case _ResourcePhase.ready:
-        return const Icon(Icons.check_circle, size: 18, color: Colors.green);
-      case _ResourcePhase.skipped:
-        return const Icon(Icons.skip_next, size: 18, color: Colors.orangeAccent);
-      case _ResourcePhase.failed:
-        return const Icon(Icons.error, size: 18, color: Colors.redAccent);
+  void _resolveHealthGate(String decision) {
+    if (_healthGateCompleter != null && !_healthGateCompleter!.isCompleted) {
+      _healthGateCompleter!.complete(decision);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return AegisWindowFrame(
-      title: 'Execution',
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        body: SafeArea(
+        body: Center(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.arrow_back, size: 18, color: AegisTheme.textSecondary),
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(),
-                      onPressed: _isRunning
-                          ? null
-                          : () => AegisWindowService.instance.popToLauncher(context),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            widget.workspace.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.lexend(
-                              color: AegisTheme.textPrimary,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          Text(
-                            _overallStatus,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: _isComplete
-                                  ? (_isSuccess ? Colors.greenAccent : Colors.redAccent)
-                                  : AegisTheme.aegisBlue,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (_isComplete)
-                      IconButton(
-                        tooltip: 'Launch Again',
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                        icon: const Icon(Icons.refresh, size: 18, color: AegisTheme.aegisBlue),
-                        onPressed: _initAndStart,
-                      ),
-                    IconButton(
-                      tooltip: _showEventLogs ? 'Hide Events' : 'Show Events',
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                      icon: Icon(
-                        _showEventLogs ? Icons.terminal : Icons.terminal_outlined,
-                        size: 18,
-                        color: _showEventLogs ? AegisTheme.aegisBlue : AegisTheme.textSecondary,
-                      ),
-                      onPressed: () => setState(() => _showEventLogs = !_showEventLogs),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                if (_errorMessage != null)
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    margin: const EdgeInsets.only(bottom: 8),
-                    decoration: BoxDecoration(
-                      color: Colors.redAccent.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: Colors.redAccent.withValues(alpha: 0.4)),
-                    ),
-                    child: Text(
-                      _errorMessage!,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.redAccent, fontSize: 11),
-                    ),
-                  ),
-                Expanded(
-                  flex: 3,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: AegisTheme.surface.withValues(alpha: 0.72),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: Colors.white12),
-                    ),
-                    child: _resources.isEmpty
-                        ? const Center(
-                            child: Text(
-                              'No resources in this workspace.',
-                              style: TextStyle(color: AegisTheme.textSecondary, fontSize: 12),
-                            ),
-                          )
-                        : ListView.separated(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                            itemCount: _resources.length,
-                            separatorBuilder: (_, _) => const Divider(color: Colors.white10, height: 1),
-                            itemBuilder: (context, index) {
-                              final item = _resources[index];
-                              return ListTile(
-                                dense: true,
-                                visualDensity: VisualDensity.compact,
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 0),
-                                leading: _buildStatusIcon(item.phase),
-                                title: Text(
-                                  item.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: AegisTheme.textPrimary,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                                subtitle: Text(
-                                  item.message,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: AegisTheme.textSecondary,
-                                    fontSize: 11,
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                  ),
-                ),
-                if (_showEventLogs) ...[
-                  const SizedBox(height: 8),
-                  Expanded(
-                    flex: 2,
-                    child: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: Colors.black38,
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: Colors.white10),
-                      ),
-                      child: _eventLogs.isEmpty
-                          ? const Text(
-                              'Waiting for backend events...',
-                              style: TextStyle(color: AegisTheme.textSecondary, fontSize: 11),
-                            )
-                          : ListView.builder(
-                              itemCount: _eventLogs.length,
-                              itemBuilder: (context, idx) => Text(
-                                _eventLogs[idx],
-                                style: GoogleFonts.jetBrainsMono(
-                                  color: AegisTheme.textSecondary,
-                                  fontSize: 10,
-                                ),
-                              ),
-                            ),
-                    ),
-                  ),
-                ],
-              ],
+            padding: const EdgeInsets.all(14),
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              child: _buildCardBody(),
             ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildCardBody() {
+    // 1. Health Gate Warning Pause
+    if (_pendingHealthGate != null) {
+      return _buildGlassCard(
+        key: const ValueKey('health-gate'),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: const BoxDecoration(
+                    color: AegisTheme.aegisBlue,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'PC Health Warning',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AegisTheme.textPrimary,
+                    ),
+                  ),
+                ),
+                Text(
+                  '$_currentIndex / $_totalResources',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: AegisTheme.textSecondary,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Before starting $_currentResourceName:',
+              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: AegisTheme.textPrimary),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              (_pendingHealthGate!['warning_reason'] ?? 'System resources are low.').toString(),
+              style: const TextStyle(fontSize: 12, color: AegisTheme.aegisBlue),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              (_pendingHealthGate!['effect'] ?? '').toString(),
+              style: GoogleFonts.ibmPlexMono(fontSize: 11, color: AegisTheme.textSecondary),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => _resolveHealthGate('stop'),
+                  style: TextButton.styleFrom(foregroundColor: AegisTheme.textSecondary),
+                  child: const Text('Stop', style: TextStyle(fontSize: 12)),
+                ),
+                const SizedBox(width: 6),
+                OutlinedButton(
+                  onPressed: () => _resolveHealthGate('skip'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AegisTheme.textPrimary,
+                    side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  ),
+                  child: const Text('Skip', style: TextStyle(fontSize: 12)),
+                ),
+                const SizedBox(width: 8),
+                ElevatedButton(
+                  onPressed: () => _resolveHealthGate('proceed'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AegisTheme.aegisBlue,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  ),
+                  child: const Text('Run anyway', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
+    // 2. Failure / Stopped State (Title & Relaunch only appear here)
+    if (_isComplete && !_isSuccess) {
+      return _buildGlassCard(
+        key: const ValueKey('failed-card'),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.error_outline, size: 17, color: AegisTheme.aegisBlue),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    widget.workspace.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: AegisTheme.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _failureReason ?? 'Execution stopped or failed.',
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, color: AegisTheme.textSecondary),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                OutlinedButton(
+                  onPressed: () => AegisWindowService.instance.popToLauncher(context),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AegisTheme.textPrimary,
+                    side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  ),
+                  child: const Text('Home', style: TextStyle(fontSize: 12)),
+                ),
+                const SizedBox(width: 8),
+                ElevatedButton.icon(
+                  onPressed: _initAndStart,
+                  icon: const Icon(Icons.refresh, size: 15),
+                  label: const Text('Relaunch', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AegisTheme.aegisBlue,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
+    // 3. Post-Execution Confirmation Pop-up
+    if (_isComplete && _isSuccess) {
+      return _buildGlassCard(
+        key: const ValueKey('complete-popup'),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: AegisTheme.aegisBlue.withValues(alpha: 0.16),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.check, size: 14, color: AegisTheme.aegisBlue),
+                ),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text(
+                    'All resources ready',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: AegisTheme.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Do you still want Aegis to open/edit workspace?',
+              style: TextStyle(
+                fontSize: 13,
+                color: AegisTheme.textSecondary,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 18),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                OutlinedButton(
+                  onPressed: () => windowManager.close(),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AegisTheme.textSecondary,
+                    side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                  ),
+                  child: const Text('No, close', style: TextStyle(fontSize: 12)),
+                ),
+                const SizedBox(width: 8),
+                ElevatedButton(
+                  onPressed: () => AegisWindowService.instance.popToLauncher(context),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AegisTheme.aegisBlue,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
+                  ),
+                  child: const Text('Yes', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
+    // 4. Active Execution: Kokonut UI "Currency Transfer" Animated Card (Flutter Port)
+    return _buildGlassCard(
+      key: const ValueKey('transfer-progress'),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Top status pill + step counter
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: AegisTheme.aegisBlue.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  _isRunning ? 'Executing' : 'Done',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: AegisTheme.aegisBlue,
+                  ),
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '$_currentIndex / ${_totalResources > 0 ? _totalResources : 1}',
+                style: GoogleFonts.ibmPlexMono(
+                  fontSize: 11.5,
+                  color: AegisTheme.textSecondary,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+
+          // From Node: Active Resource & Reason
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.03),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _currentResourceName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: AegisTheme.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  _currentReason,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11.5, color: AegisTheme.textSecondary),
+                ),
+              ],
+            ),
+          ),
+
+          // Animated Transfer Connector
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Container(height: 1, color: Colors.white.withValues(alpha: 0.08)),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: AnimatedBuilder(
+                    animation: _transferAnim,
+                    builder: (context, _) {
+                      final offset = (_transferAnim.value * 4) - 2;
+                      return Transform.translate(
+                        offset: Offset(0, offset),
+                        child: const Icon(
+                          Icons.arrow_downward_rounded,
+                          size: 16,
+                          color: AegisTheme.aegisBlue,
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                Expanded(
+                  child: Container(height: 1, color: Colors.white.withValues(alpha: 0.08)),
+                ),
+              ],
+            ),
+          ),
+
+          // To Node: Live PC Health, RAM & Calculated Effect
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.03),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Text(
+                      'PC Health',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AegisTheme.textPrimary,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      '$_freeRamText · $_cpuText',
+                      style: GoogleFonts.ibmPlexMono(
+                        fontSize: 11,
+                        color: AegisTheme.aegisBlue,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  _currentEffect,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.ibmPlexMono(
+                    fontSize: 11,
+                    color: AegisTheme.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGlassCard({required Key key, required Widget child}) {
+    return Container(
+      key: key,
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0B1220).withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.10), width: 1),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.45),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: child,
     );
   }
 }

@@ -628,6 +628,7 @@ class AegisNativeEngine {
   Future<Map<String, dynamic>> executeWorkspace(
     String workspaceId, {
     void Function(Map<String, dynamic> event)? onEvent,
+    Future<String> Function(Map<String, dynamic> healthInfo)? onHealthGate,
   }) async {
     final found = _findWorkspaceById(workspaceId);
     if (found == null) throw Exception('Workspace not found');
@@ -688,6 +689,52 @@ class AegisNativeEngine {
       }
 
       emit('RESOURCE_STARTING', {'resource_id': resId, 'resource_name': resName});
+
+      // Check PC health, RAM & capability before launching this resource
+      final health = await _checkPcHealthForResource(res);
+      emit('RESOURCE_HEALTH_CHECK', {
+        'resource_id': resId,
+        'resource_name': resName,
+        ...health,
+      });
+
+      if (health['is_warning'] == true && onHealthGate != null) {
+        final decision = await onHealthGate({
+          'resource_id': resId,
+          'resource_name': resName,
+          ...health,
+        });
+        if (decision == 'skip') {
+          final reason = 'Skipped by user (${health['warning_reason']})';
+          emit('RESOURCE_SKIPPED', {
+            'resource_id': resId,
+            'resource_name': resName,
+            'reason': reason,
+          });
+          resourceResults[resId] = {
+            'resource_name': resName,
+            'status': 'skipped',
+            'message': reason,
+          };
+          continue;
+        }
+        if (decision == 'stop') {
+          const stopMsg = 'Stopped by user due to PC health warning.';
+          workspaceFailed = true;
+          resourceResults[resId] = {
+            'resource_name': resName,
+            'status': 'failed',
+            'message': stopMsg,
+          };
+          emit('RESOURCE_FAILED', {
+            'resource_id': resId,
+            'resource_name': resName,
+            'reason': stopMsg,
+          });
+          break;
+        }
+      }
+
       emit('RESOURCE_DETECTING', {'resource_id': resId, 'resource_name': resName});
 
       try {
@@ -743,6 +790,103 @@ class AegisNativeEngine {
       'status': finalStatus,
       'workspace_name': wsName,
       'resource_results': resourceResults,
+    };
+  }
+
+  Future<Map<String, dynamic>> _checkPcHealthForResource(Map<String, dynamic> res) async {
+    int freeRamMb = 0;
+    int totalRamMb = 0;
+    int cpuPercent = 0;
+
+    try {
+      const psScript = r'''
+$os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+$cpu = (Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Measure-Object -Property LoadPercentage -Average).Average
+if ($os) {
+  $freeMb = [math]::Round($os.FreePhysicalMemory / 1024)
+  $totalMb = [math]::Round($os.TotalVisibleMemorySize / 1024)
+  $cpuVal = if ($null -ne $cpu) { [math]::Round($cpu) } else { 0 }
+  "$freeMb|$totalMb|$cpuVal"
+}
+''';
+      final result = await Process.run(
+        'powershell',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+        stdoutEncoding: utf8,
+      ).timeout(const Duration(seconds: 2));
+      final line = result.stdout.toString().trim();
+      final parts = line.split('|');
+      if (parts.length == 3) {
+        freeRamMb = int.tryParse(parts[0].trim()) ?? 0;
+        totalRamMb = int.tryParse(parts[1].trim()) ?? 0;
+        cpuPercent = int.tryParse(parts[2].trim()) ?? 0;
+      }
+    } catch (_) {}
+
+    final name = (res['name'] ?? '').toString().toLowerCase();
+    final resType = (res['resource_type'] ?? '').toString().toLowerCase();
+    final config = res['config'] is Map ? res['config'] as Map : const {};
+    final exe = (config['executable'] ?? config['app_path'] ?? '').toString().toLowerCase();
+
+    int estimatedImpactMb = 180;
+    String actionReason = 'Starting ${res['name']}';
+
+    if (resType == 'browser' || resType == 'website') {
+      estimatedImpactMb = 280;
+      actionReason = 'Opening URL in browser';
+    } else if (exe.contains('studio64') ||
+        name.contains('android studio') ||
+        name.contains('intellij') ||
+        name.contains('pycharm') ||
+        name.contains('visual studio')) {
+      estimatedImpactMb = 1600;
+      actionReason = 'Launching heavy IDE';
+    } else if (exe.contains('code') ||
+        name.contains('vs code') ||
+        name.contains('cursor') ||
+        name.contains('antigravity') ||
+        name.contains('obsidian') ||
+        name.contains('slack') ||
+        name.contains('discord') ||
+        name.contains('teams')) {
+      estimatedImpactMb = 420;
+      actionReason = 'Launching workspace app';
+    } else if (resType == 'file' || resType == 'folder' || resType == 'local_file') {
+      estimatedImpactMb = 80;
+      actionReason = 'Opening local path';
+    } else if (name.contains('terminal') || name.contains('cmd') || name.contains('notepad')) {
+      estimatedImpactMb = 70;
+      actionReason = 'Starting lightweight tool';
+    }
+
+    final projectedFreeMb = freeRamMb > 0 ? (freeRamMb - estimatedImpactMb).clamp(0, totalRamMb > 0 ? totalRamMb : freeRamMb) : 0;
+    final lowRam = freeRamMb > 0 && (projectedFreeMb < 800 || freeRamMb < 1000);
+    final highCpu = cpuPercent >= 95;
+    final isWarning = lowRam || highCpu;
+
+    String warningReason = '';
+    if (lowRam && highCpu) {
+      warningReason = 'Low memory (${projectedFreeMb}MB projected free) & high CPU ($cpuPercent%)';
+    } else if (lowRam) {
+      warningReason = 'Low available RAM after launch (~${projectedFreeMb}MB left)';
+    } else if (highCpu) {
+      warningReason = 'CPU load is critically high ($cpuPercent%)';
+    }
+
+    final effectSummary = freeRamMb > 0
+        ? '~$estimatedImpactMb MB est. · ${(projectedFreeMb / 1024).toStringAsFixed(1)} GB free after'
+        : '~$estimatedImpactMb MB est.';
+
+    return {
+      'free_ram_mb': freeRamMb,
+      'total_ram_mb': totalRamMb,
+      'cpu_percent': cpuPercent,
+      'estimated_impact_mb': estimatedImpactMb,
+      'projected_free_mb': projectedFreeMb,
+      'is_warning': isWarning,
+      'warning_reason': warningReason,
+      'reason': actionReason,
+      'effect': effectSummary,
     };
   }
 

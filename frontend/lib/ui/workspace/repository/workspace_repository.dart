@@ -82,8 +82,9 @@ class WorkspaceRepository {
   Future<Map<String, dynamic>> executeWorkspace(
     String workspaceId, {
     void Function(Map<String, dynamic> event)? onEvent,
+    Future<String> Function(Map<String, dynamic> healthInfo)? onHealthGate,
   }) =>
-      _engine.executeWorkspace(workspaceId, onEvent: onEvent);
+      _engine.executeWorkspace(workspaceId, onEvent: onEvent, onHealthGate: onHealthGate);
 
   Future<List<Map<String, dynamic>>> getRegisteredApps() => _engine.discoverApps();
 

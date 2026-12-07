@@ -48,15 +48,19 @@ class _AegisWindowFrameState extends State<AegisWindowFrame> {
   @override
   Widget build(BuildContext context) {
     final bool isExecution = _windowService.isExecutionMode;
-    final Color frameColor = isExecution
-        ? AegisTheme.background.withValues(alpha: 0.78)
-        : AegisTheme.background;
+
+    if (isExecution) {
+      return Material(
+        color: Colors.transparent,
+        child: widget.child,
+      );
+    }
 
     return Material(
       color: Colors.transparent,
       child: Container(
         decoration: BoxDecoration(
-          color: frameColor,
+          color: AegisTheme.background,
           borderRadius: _isMaximized ? null : BorderRadius.circular(8),
           border: _isMaximized
               ? null

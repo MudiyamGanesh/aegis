@@ -126,11 +126,12 @@ class AegisWindowService extends ChangeNotifier with WindowListener {
 
     try {
       await windowManager.unmaximize();
-      await windowManager.setResizable(true);
+      await windowManager.setOpacity(1.0);
+      await windowManager.setMinimumSize(const Size(360, 260));
       await windowManager.setSize(executionSize);
       await windowManager.setAlignment(Alignment.bottomRight);
+      await windowManager.setResizable(false);
       await windowManager.setAlwaysOnTop(true);
-      await windowManager.setOpacity(0.86);
       _isMaximized = false;
       _currentMode = AegisWindowMode.execution;
     } catch (e) {
