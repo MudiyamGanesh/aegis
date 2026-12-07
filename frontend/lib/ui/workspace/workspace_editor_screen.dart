@@ -332,41 +332,6 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
 
     // Standalone / UWP / PWA / unknown apps default to Application Only
     return list;
-
-    if (arch == 'MANAGED_RESOURCE' ||
-        name.contains('virtualbox') ||
-        name.contains('vmware') ||
-        exe.contains('virtualbox') ||
-        exe.contains('vmware')) {
-      list.add('virtual_machine');
-      return list;
-    }
-
-    if (arch == 'DOCUMENT_FILE' ||
-        name.contains('word') ||
-        name.contains('writer') ||
-        name.contains('excel') ||
-        exe.contains('winword') ||
-        exe.contains('excel')) {
-      list.addAll(['file_folder', 'documents']);
-      return list;
-    }
-
-    if (arch == 'APPLICATION_ONLY' || name.contains('calc') || exe.contains('calc')) {
-      return ['none'];
-    }
-
-    return [
-      'none',
-      'file_folder',
-      'vault',
-      'virtual_machine',
-      'website',
-      'browser_website',
-      'browser_profile_website',
-      'browser_profile_group',
-      'documents',
-    ];
   }
 
   // ---------------------------------------------------------------------------
