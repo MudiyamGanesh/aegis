@@ -693,7 +693,24 @@ class AegisNativeEngine {
 
       emit('RESOURCE_STARTING', {'resource_id': resId, 'resource_name': resName});
 
-      // Check PC health, RAM & capability before launching this resource
+      // 1. Check if resource is already open FIRST; if so, focus it and skip CPU/RAM checks
+      final alreadyOpenMsg = await _tryFocusAlreadyOpenResource(res);
+      if (alreadyOpenMsg != null) {
+        emit('RESOURCE_SKIPPED_EXECUTION', {
+          'resource_id': resId,
+          'resource_name': resName,
+          'reason': alreadyOpenMsg,
+        });
+        resourceResults[resId] = {
+          'resource_name': resName,
+          'status': 'success',
+          'message': alreadyOpenMsg,
+        };
+        emit('RESOURCE_READY', {'resource_id': resId, 'resource_name': resName});
+        continue;
+      }
+
+      // 2. Check PC health, RAM & capability only when a new process/tab needs to be launched
       final health = await _checkPcHealthForResource(res);
       emit('RESOURCE_HEALTH_CHECK', {
         'resource_id': resId,
@@ -796,6 +813,102 @@ class AegisNativeEngine {
     };
   }
 
+  Future<String?> _tryFocusAlreadyOpenResource(Map<String, dynamic> res) async {
+    final resType = (res['resource_type'] ?? '').toString().toLowerCase();
+    final providerType = (res['provider_type'] ?? '').toString().toLowerCase();
+    final config = Map<String, dynamic>.from(res['config'] as Map? ?? {});
+    final visibleWindows = await _getVisibleWindows();
+    if (visibleWindows.isEmpty) return null;
+
+    if (providerType == 'browser' || resType == 'browser' || resType == 'website') {
+      final rawUrl = (config['url'] ?? config['context']?['url'] ?? '').toString().trim();
+      if (rawUrl.isEmpty) return null;
+      final url = _normalizeUrl(rawUrl);
+      final browser = (config['browser'] ?? config['context']?['browser'] ?? 'default').toString().toLowerCase();
+      final browserProcs = _browserProcessNames(browser);
+      final matchingWindow = _findMatchingWebsiteWindow(visibleWindows, browserProcs, url);
+      if (matchingWindow != null) {
+        await _focusWindow(matchingWindow.hwnd);
+        return 'Already open in browser (focused).';
+      }
+      return null;
+    }
+
+    if (providerType == 'command' || resType == 'command') {
+      return null;
+    }
+
+    if (providerType == 'local_file' || resType == 'file' || resType == 'folder') {
+      final path = (config['path'] ?? '').toString().trim();
+      if (path.isEmpty) return null;
+      final isDir = Directory(path).existsSync();
+      if (!isDir && !File(path).existsSync()) return null;
+      final existing = _findMatchingPathWindow(visibleWindows, path, isDir: isDir);
+      if (existing != null) {
+        await _focusWindow(existing.hwnd);
+        return 'Already open (focused).';
+      }
+      return null;
+    }
+
+    final exePath = (config['executable'] ?? config['app_path'] ?? '').toString().trim();
+    if (exePath.isEmpty) return null;
+    final projectPath = (config['project_path'] ?? config['context']?['path'] ?? '').toString().trim();
+    final isPackaged = exePath.toLowerCase().startsWith('shell:');
+    final exeName = isPackaged
+        ? (exePath.toLowerCase().contains('windowsterminal') ? 'WindowsTerminal.exe' : '')
+        : exePath.split(RegExp(r'[\\/]')).last;
+    final procStem = exeName.toLowerCase().endsWith('.exe')
+        ? exeName.substring(0, exeName.length - 4).toLowerCase()
+        : exeName.toLowerCase();
+    final resName = (res['name'] ?? config['app_name'] ?? '').toString().trim();
+
+    final existingApp = _findMatchingAppWindow(
+      visibleWindows,
+      procStem: procStem,
+      projectPath: projectPath,
+      appName: resName,
+      isPackaged: isPackaged,
+    );
+    if (existingApp != null) {
+      await _focusWindow(existingApp.hwnd);
+      return 'Already open (focused).';
+    }
+    return null;
+  }
+
+  Future<int> _sampleCpuPercent(Duration window) async {
+    int fileTimeToInt(FILETIME ft) => (ft.dwHighDateTime << 32) | (ft.dwLowDateTime & 0xFFFFFFFF);
+    final idle1 = calloc<FILETIME>();
+    final kernel1 = calloc<FILETIME>();
+    final user1 = calloc<FILETIME>();
+    final idle2 = calloc<FILETIME>();
+    final kernel2 = calloc<FILETIME>();
+    final user2 = calloc<FILETIME>();
+    try {
+      final ok1 = GetSystemTimes(idle1, kernel1, user1) != 0;
+      await Future.delayed(window);
+      final ok2 = GetSystemTimes(idle2, kernel2, user2) != 0;
+      if (ok1 && ok2) {
+        final dIdle = fileTimeToInt(idle2.ref) - fileTimeToInt(idle1.ref);
+        final dKernel = fileTimeToInt(kernel2.ref) - fileTimeToInt(kernel1.ref);
+        final dUser = fileTimeToInt(user2.ref) - fileTimeToInt(user1.ref);
+        final dTotal = dKernel + dUser;
+        if (dTotal > 0) {
+          return (((dTotal - dIdle) * 100) / dTotal).round().clamp(0, 100);
+        }
+      }
+      return 0;
+    } finally {
+      calloc.free(idle1);
+      calloc.free(kernel1);
+      calloc.free(user1);
+      calloc.free(idle2);
+      calloc.free(kernel2);
+      calloc.free(user2);
+    }
+  }
+
   Future<({int freeRamMb, int totalRamMb, int cpuPercent, bool ok})> _readWindowsTelemetry() async {
     try {
       // 1. Read exact physical memory via GlobalMemoryStatusEx (< 1 ms)
@@ -812,36 +925,12 @@ class AegisNativeEngine {
         calloc.free(mem);
       }
 
-      // 2. Sample real-time CPU usage via GetSystemTimes over 150 ms
-      int fileTimeToInt(FILETIME ft) => (ft.dwHighDateTime << 32) | (ft.dwLowDateTime & 0xFFFFFFFF);
-
-      int cpuPercent = 0;
-      final idle1 = calloc<FILETIME>();
-      final kernel1 = calloc<FILETIME>();
-      final user1 = calloc<FILETIME>();
-      final idle2 = calloc<FILETIME>();
-      final kernel2 = calloc<FILETIME>();
-      final user2 = calloc<FILETIME>();
-      try {
-        final ok1 = GetSystemTimes(idle1, kernel1, user1) != 0;
-        await Future.delayed(const Duration(milliseconds: 150));
-        final ok2 = GetSystemTimes(idle2, kernel2, user2) != 0;
-        if (ok1 && ok2) {
-          final dIdle = fileTimeToInt(idle2.ref) - fileTimeToInt(idle1.ref);
-          final dKernel = fileTimeToInt(kernel2.ref) - fileTimeToInt(kernel1.ref);
-          final dUser = fileTimeToInt(user2.ref) - fileTimeToInt(user1.ref);
-          final dTotal = dKernel + dUser;
-          if (dTotal > 0) {
-            cpuPercent = (((dTotal - dIdle) * 100) / dTotal).round().clamp(0, 100);
-          }
-        }
-      } finally {
-        calloc.free(idle1);
-        calloc.free(kernel1);
-        calloc.free(user1);
-        calloc.free(idle2);
-        calloc.free(kernel2);
-        calloc.free(user2);
+      // 2. Sample real-time CPU usage over 600 ms (avoids launch micro-spikes)
+      int cpuPercent = await _sampleCpuPercent(const Duration(milliseconds: 600));
+      // If first sample looks critically high, take a 500 ms confirmation sample
+      if (cpuPercent >= 95) {
+        final confirm = await _sampleCpuPercent(const Duration(milliseconds: 500));
+        cpuPercent = ((cpuPercent + confirm) / 2).round();
       }
 
       return (
