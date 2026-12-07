@@ -22,7 +22,7 @@ const List<Map<String, dynamic>> _defaultDiscoveredApps = [
     'display_name': 'Google Chrome',
     'executable_path': r'C:\Program Files\Google\Chrome\Application\chrome.exe',
     'architecture': 'BROWSER_PROFILE',
-    'supported_contexts': ['none', 'website', 'browser_website', 'browser_profile_website', 'browser_profile_group'],
+    'supported_contexts': ['none', 'website'],
   },
   {
     'id': 'obsidian',
@@ -244,7 +244,11 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
     if (app != null) {
       final rawContexts = app['supported_contexts'] as List?;
       if (rawContexts != null && rawContexts.isNotEmpty) {
-        final list = rawContexts.map((e) => e.toString()).toList();
+        final blocked = {'browser_website', 'browser_profile_website', 'browser_profile_group'};
+        final list = rawContexts
+            .map((e) => e.toString())
+            .where((e) => !blocked.contains(e))
+            .toList();
         if (!list.contains('none')) list.insert(0, 'none');
         return list;
       }
@@ -263,12 +267,9 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
         return [
           'none',
           'file_folder',
-          'vault',
-          'virtual_machine',
           'website',
-          'browser_website',
-          'browser_profile_website',
-          'browser_profile_group',
+          'virtual_machine',
+          'vault',
           'documents',
         ];
       }
@@ -298,12 +299,7 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
         name.contains('browser') ||
         exe.contains('chrome') ||
         exe.contains('msedge')) {
-      list.addAll([
-        'website',
-        'browser_website',
-        'browser_profile_website',
-        'browser_profile_group',
-      ]);
+      list.addAll(['website']);
       return list;
     }
 
@@ -581,6 +577,10 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
         case 'file_folder':
           resourceType = 'application_project';
           final targetPath = _contextPathController.text.trim();
+          if (targetPath.isEmpty) {
+            setState(() => _errorText = 'Please choose a folder or file.');
+            return;
+          }
           contextData['path'] = targetPath;
           contextData['is_folder'] = _isFolder;
           config['project_path'] = targetPath;
@@ -588,9 +588,16 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
           break;
 
         case 'website':
-          resourceType = 'website';
+          resourceType = 'browser';
           final url = _contextUrlController.text.trim();
+          final selectedBrowser = (_selectedAppName ?? '').trim();
           contextData['url'] = url;
+          if (selectedBrowser.isNotEmpty) {
+            contextData['browser'] = selectedBrowser;
+            config['browser'] = selectedBrowser;
+          } else {
+            config['browser'] = 'default';
+          }
           config['url'] = url;
           break;
 
@@ -1766,84 +1773,93 @@ class _WorkspaceEditorScreenState extends State<WorkspaceEditorScreen> {
   Widget _buildDynamicContextInputs() {
     switch (_selectedContextType) {
       case 'file_folder':
+        final selectedPath = _contextPathController.text.trim();
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                ChoiceChip(
-                  label: const Text('Folder Target', style: TextStyle(fontSize: 12)),
-                  avatar: Icon(Icons.folder, size: 14, color: _isFolder ? Colors.white : AegisTheme.textSecondary),
-                  selected: _isFolder,
-                  selectedColor: AegisTheme.aegisBlue,
-                  backgroundColor: AegisTheme.background,
-                  side: BorderSide(color: _isFolder ? AegisTheme.aegisBlue : Colors.white10),
-                  onSelected: (val) {
-                    if (val) {
-                      setState(() {
-                        _isFolder = true;
-                        _updateDefaultResourceName();
-                      });
-                    }
+                ElevatedButton.icon(
+                  onPressed: () {
+                    setState(() => _isFolder = true);
+                    _pickContextPath(folderOnly: true);
                   },
+                  icon: const Icon(Icons.folder_open, size: 15),
+                  label: const Text('Choose Folder', style: TextStyle(fontSize: 12)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _isFolder && selectedPath.isNotEmpty
+                        ? AegisTheme.aegisBlue
+                        : AegisTheme.surface,
+                    foregroundColor: Colors.white,
+                    side: const BorderSide(color: Colors.white24),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  ),
                 ),
                 const SizedBox(width: 8),
-                ChoiceChip(
-                  label: const Text('File Target', style: TextStyle(fontSize: 12)),
-                  avatar: Icon(Icons.insert_drive_file, size: 14, color: !_isFolder ? Colors.white : AegisTheme.textSecondary),
-                  selected: !_isFolder,
-                  selectedColor: AegisTheme.aegisBlue,
-                  backgroundColor: AegisTheme.background,
-                  side: BorderSide(color: !_isFolder ? AegisTheme.aegisBlue : Colors.white10),
-                  onSelected: (val) {
-                    if (val) {
-                      setState(() {
-                        _isFolder = false;
-                        _updateDefaultResourceName();
-                      });
-                    }
+                ElevatedButton.icon(
+                  onPressed: () {
+                    setState(() => _isFolder = false);
+                    _pickContextPath(folderOnly: false);
                   },
+                  icon: const Icon(Icons.insert_drive_file_outlined, size: 15),
+                  label: const Text('Choose File', style: TextStyle(fontSize: 12)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: !_isFolder && selectedPath.isNotEmpty
+                        ? AegisTheme.aegisBlue
+                        : AegisTheme.surface,
+                    foregroundColor: Colors.white,
+                    side: const BorderSide(color: Colors.white24),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  ),
                 ),
               ],
             ),
             const SizedBox(height: 10),
-            TextFormField(
-              controller: _contextPathController,
-              style: const TextStyle(color: AegisTheme.textPrimary, fontSize: 13),
-              decoration: InputDecoration(
-                labelText: _isFolder ? 'Folder Path' : 'File Path',
-                hintText: _isFolder ? r'C:\workspace\project' : r'C:\docs\config.json',
-                labelStyle: const TextStyle(color: AegisTheme.textSecondary, fontSize: 13),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                enabledBorder: const OutlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
-                focusedBorder: const OutlineInputBorder(borderSide: BorderSide(color: AegisTheme.aegisBlue)),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: AegisTheme.background,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                  color: selectedPath.isEmpty ? Colors.white24 : AegisTheme.aegisBlue.withValues(alpha: 0.6),
+                ),
               ),
-              onChanged: (_) => _updateDefaultResourceName(),
-              validator: (v) => (v == null || v.trim().isEmpty) ? 'Path is required' : null,
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                OutlinedButton.icon(
-                  onPressed: () => _pickContextPath(folderOnly: true),
-                  icon: const Icon(Icons.folder_open, size: 14),
-                  label: const Text('Browse Folder', style: TextStyle(fontSize: 12)),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AegisTheme.textPrimary,
-                    side: const BorderSide(color: Colors.white24),
+              child: Row(
+                children: [
+                  Icon(
+                    _isFolder ? Icons.folder : Icons.insert_drive_file,
+                    size: 16,
+                    color: selectedPath.isEmpty ? AegisTheme.textSecondary : AegisTheme.aegisBlue,
                   ),
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton.icon(
-                  onPressed: () => _pickContextPath(folderOnly: false),
-                  icon: const Icon(Icons.insert_drive_file_outlined, size: 14),
-                  label: const Text('Browse File', style: TextStyle(fontSize: 12)),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AegisTheme.textPrimary,
-                    side: const BorderSide(color: Colors.white24),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      selectedPath.isEmpty
+                          ? 'No folder or file selected yet'
+                          : selectedPath,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: selectedPath.isEmpty ? AegisTheme.textSecondary : AegisTheme.textPrimary,
+                        fontSize: 12,
+                      ),
+                    ),
                   ),
-                ),
-              ],
+                  if (selectedPath.isNotEmpty)
+                    IconButton(
+                      icon: const Icon(Icons.close, size: 15, color: AegisTheme.textSecondary),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                      onPressed: () {
+                        setState(() {
+                          _contextPathController.clear();
+                          _updateDefaultResourceName();
+                        });
+                      },
+                    ),
+                ],
+              ),
             ),
           ],
         );

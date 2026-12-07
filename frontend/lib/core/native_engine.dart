@@ -427,13 +427,7 @@ class AegisNativeEngine {
           lowerName.contains('firefox') ||
           lowerName.contains('brave')) {
         arch = 'BROWSER_PROFILE';
-        contexts = [
-          'none',
-          'website',
-          'browser_website',
-          'browser_profile_website',
-          'browser_profile_group',
-        ];
+        contexts = ['none', 'website'];
       } else if (lowerName.contains('code') ||
           lowerName.contains('studio') ||
           lowerName.contains('idea') ||
@@ -457,7 +451,32 @@ class AegisNativeEngine {
       });
     }
 
-    // 1. Query Windows Start Menu apps via PowerShell Get-StartApps (real installed apps)
+    // 1. Prefer real native executables for browsers & common IDEs over shell:AppsFolder shortcuts
+    final userProfile = env['USERPROFILE'] ?? '';
+    final localAppData =
+        env['LOCALAPPDATA'] ?? (userProfile.isNotEmpty ? '$userProfile\\AppData\\Local' : '');
+    final programFiles = env['ProgramFiles'] ?? r'C:\Program Files';
+    final programFilesX86 = env['ProgramFiles(x86)'] ?? r'C:\Program Files (x86)';
+
+    final known = <(String, String)>[
+      ('Google Chrome', '$programFiles\\Google\\Chrome\\Application\\chrome.exe'),
+      ('Google Chrome', '$programFilesX86\\Google\\Chrome\\Application\\chrome.exe'),
+      ('Microsoft Edge', '$programFilesX86\\Microsoft\\Edge\\Application\\msedge.exe'),
+      ('Microsoft Edge', '$programFiles\\Microsoft\\Edge\\Application\\msedge.exe'),
+      ('Mozilla Firefox', '$programFiles\\Mozilla Firefox\\firefox.exe'),
+      ('Brave', '$programFiles\\BraveSoftware\\Brave-Browser\\Application\\brave.exe'),
+      if (localAppData.isNotEmpty)
+        ('Visual Studio Code', '$localAppData\\Programs\\Microsoft VS Code\\Code.exe'),
+      ('Windows Terminal', r'shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App'),
+      ('File Explorer', r'C:\Windows\explorer.exe'),
+    ];
+    for (final (name, path) in known) {
+      if (path.startsWith('shell:') || File(path).existsSync()) {
+        addApp(name, path);
+      }
+    }
+
+    // 2. Query Windows Start Menu apps via PowerShell Get-StartApps (real installed apps)
     try {
       final ps = Process.runSync(
         'powershell',
@@ -478,35 +497,14 @@ class AegisNativeEngine {
             if (File(appId).existsSync()) {
               addApp(name, appId);
             }
-          } else if (!appId.startsWith('{')) {
-            // Packaged UWP / Store app
-            addApp(name, 'shell:AppsFolder\\$appId');
           } else {
-            // Known folder GUID shortcut (e.g. Git GUI, cmd)
             addApp(name, 'shell:AppsFolder\\$appId');
           }
         }
       }
     } catch (_) {}
 
-    // 2. Fallback / supplement with well-known & Local\Programs executables
-    final userProfile = env['USERPROFILE'] ?? '';
-    final localAppData =
-        env['LOCALAPPDATA'] ?? (userProfile.isNotEmpty ? '$userProfile\\AppData\\Local' : '');
-    final known = <(String, String)>[
-      ('Windows Terminal', r'shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App'),
-      ('Google Chrome', r'C:\Program Files\Google\Chrome\Application\chrome.exe'),
-      ('Microsoft Edge', r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'),
-      ('Mozilla Firefox', r'C:\Program Files\Mozilla Firefox\firefox.exe'),
-      ('Brave', r'C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe'),
-      if (localAppData.isNotEmpty)
-        ('Visual Studio Code', '$localAppData\\Programs\\Microsoft VS Code\\Code.exe'),
-    ];
-    for (final (name, path) in known) {
-      if (path.startsWith('shell:') || File(path).existsSync()) {
-        addApp(name, path);
-      }
-    }
+    // 3. Supplement with Local\Programs executables (Cursor, Antigravity, Orca, Obsidian, etc.)
 
     if (localAppData.isNotEmpty) {
       final programsDir = Directory('$localAppData\\Programs');
@@ -710,25 +708,32 @@ class AegisNativeEngine {
     final providerType = (res['provider_type'] ?? '').toString().toLowerCase();
     final config = Map<String, dynamic>.from(res['config'] as Map? ?? {});
 
-    // 1. Browser / Website
-    if (providerType == 'browser' || resType == 'browser') {
+    // 1. Browser / Website (opens in active/last-used profile of selected or default browser)
+    if (providerType == 'browser' || resType == 'browser' || resType == 'website') {
       final url = (config['url'] ?? config['context']?['url'] ?? '').toString().trim();
-      if (url.isEmpty) return (success: false, message: 'Missing URL in browser configuration.');
+      if (url.isEmpty) return (success: false, message: 'Missing URL in website configuration.');
 
       final normUrl = url.toLowerCase().replaceAll(RegExp(r'/+$'), '');
       final recentlyOpened = _isFresh(_recentUrls[normUrl]);
+      final browser = (config['browser'] ?? config['context']?['browser'] ?? 'default').toString().toLowerCase();
+      final exeOverride = (config['executable'] ?? config['app_path'] ?? '').toString().trim();
+
       if (!recentlyOpened) {
         onStage('RESOURCE_EXECUTING', null);
-        final browser = (config['browser'] ?? 'default').toString().toLowerCase();
-        await _launchBrowserUrl(url, browser);
+        await _launchBrowserUrl(url, browser, exeOverride: exeOverride);
         _recentUrls[normUrl] = DateTime.now();
       } else {
         onStage('RESOURCE_SKIPPED_EXECUTION', 'Already opened');
       }
 
       onStage('RESOURCE_VERIFYING', null);
-      await Future.delayed(const Duration(milliseconds: 350));
-      return (success: true, message: 'Execution succeeded and verified.');
+      for (final delayMs in [250, 400, 600]) {
+        await Future.delayed(Duration(milliseconds: delayMs));
+        if (await _isAnyBrowserRunning(browser)) {
+          return (success: true, message: 'Opened in active browser profile.');
+        }
+      }
+      return (success: true, message: 'URL dispatched to browser.');
     }
 
     // 2. Command
@@ -813,25 +818,34 @@ class AegisNativeEngine {
         : exePath.split('\\').last;
 
     if (exeName.isNotEmpty) {
-      for (var i = 0; i < 6; i++) {
+      for (final delayMs in [200, 400, 600, 800]) {
         if (await _isProcessRunning(exeName)) {
           return (success: true, message: 'Execution succeeded and verified.');
         }
-        await Future.delayed(const Duration(milliseconds: 400));
+        await Future.delayed(Duration(milliseconds: delayMs));
       }
       return (success: false, message: 'Process $exeName did not appear after launch.');
     }
 
-    await Future.delayed(const Duration(milliseconds: 500));
+    await Future.delayed(const Duration(milliseconds: 400));
     return (success: true, message: 'Execution succeeded and verified.');
   }
 
   bool _isFresh(DateTime? ts) => ts != null && DateTime.now().difference(ts) < _verifyTtl;
 
-  Future<void> _launchBrowserUrl(String url, String browser) async {
+  Future<void> _launchBrowserUrl(String url, String browser, {String exeOverride = ''}) async {
+    if (exeOverride.isNotEmpty &&
+        !exeOverride.toLowerCase().startsWith('shell:') &&
+        File(exeOverride).existsSync()) {
+      await Process.start(exeOverride, [url], mode: ProcessStartMode.detached);
+      return;
+    }
+
     final exeMap = {
       'google chrome': r'C:\Program Files\Google\Chrome\Application\chrome.exe',
+      'chrome': r'C:\Program Files\Google\Chrome\Application\chrome.exe',
       'microsoft edge': r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
+      'edge': r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
       'firefox': r'C:\Program Files\Mozilla Firefox\firefox.exe',
       'mozilla firefox': r'C:\Program Files\Mozilla Firefox\firefox.exe',
       'brave': r'C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe',
@@ -839,10 +853,28 @@ class AegisNativeEngine {
 
     final targetExe = exeMap[browser];
     if (targetExe != null && File(targetExe).existsSync()) {
+      // Passing [url] without --profile-directory opens in the browser's active/last-used profile
       await Process.start(targetExe, [url], mode: ProcessStartMode.detached);
       return;
     }
     await Process.start('cmd', ['/c', 'start', '', url], runInShell: false);
+  }
+
+  Future<bool> _isAnyBrowserRunning(String browser) async {
+    final map = {
+      'google chrome': ['chrome.exe'],
+      'chrome': ['chrome.exe'],
+      'microsoft edge': ['msedge.exe'],
+      'edge': ['msedge.exe'],
+      'firefox': ['firefox.exe'],
+      'mozilla firefox': ['firefox.exe'],
+      'brave': ['brave.exe'],
+    };
+    final candidates = map[browser] ?? ['chrome.exe', 'msedge.exe', 'firefox.exe', 'brave.exe'];
+    for (final exe in candidates) {
+      if (await _isProcessRunning(exe)) return true;
+    }
+    return false;
   }
 
   Future<bool> _isProcessRunning(String imageName) async {
